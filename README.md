@@ -1,6 +1,6 @@
 # Congestion Control for Parallel Agents
 
-**A Claude Code skill for keeping parallel AI agent workloads from overwhelming their host.**
+**A Muse skill for keeping parallel AI agent workloads from overwhelming their host.** The SKILL.md format is shared with Claude Code and other agent runtimes, so the pack can be used there as well.
 
 When you run many agents at once — subagents, background jobs, scheduled workers — the workload itself can take the host down: load spikes, memory pressure, and eventually the main agent stops responding. This skill is the operating pattern that prevents that. It was extracted from a real production setup and validated by replaying a real incident log.
 
@@ -22,13 +22,13 @@ Anyone running Muse (or a similar agent runtime) with parallel subagents or back
 - [BACKTEST.md](BACKTEST.md) — replay of the incident: the watcher would have raised level 1 sixty-five minutes and level 2 fifty-six minutes before the failure surfaced, with no level-2 false positives on normal days. Read the stated limits before citing it: it evidences detection lead time, not prevention.
 - [REVIEW.md](REVIEW.md) — the persona review record (first-time adopter, parallel-workload operator, cautious adopter) and what changed in response.
 
-## Using it as a Claude Code skill
+## Using it as a Muse skill
 
-Copy `SKILL.md` (and `reference/` alongside it) into your skills directory and adapt the thresholds to your host — the document explains how to calibrate them from your own normal-day measurements. Start in shadow mode: run the watcher and read the brief for a while before wiring the gate into your dispatch points.
+Copy `SKILL.md` (and `reference/` alongside it) into your skills directory — Muse and Claude Code both load skills in this format — and adapt the thresholds to your host — the document explains how to calibrate them from your own normal-day measurements. Start in shadow mode: run the watcher and read the brief for a while before wiring the gate into your dispatch points.
 
-## Using it as a Claude Code skill
+## Using it as a Muse skill
 
-Copy `SKILL.md` (and `reference/` alongside it) into your skills directory and adapt the thresholds to your host — the document explains how to calibrate them from your own normal-day measurements. Start in shadow mode: run the watcher and read the brief for a while before wiring the gate into your dispatch points.
+Copy `SKILL.md` (and `reference/` alongside it) into your skills directory — Muse and Claude Code both load skills in this format — and adapt the thresholds to your host — the document explains how to calibrate them from your own normal-day measurements. Start in shadow mode: run the watcher and read the brief for a while before wiring the gate into your dispatch points.
 
 ## Honest limits
 
