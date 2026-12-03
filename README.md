@@ -26,10 +26,6 @@ Anyone running Muse (or a similar agent runtime) with parallel subagents or back
 
 Copy `SKILL.md` (and `reference/` alongside it) into your skills directory — Muse and Claude Code both load skills in this format — and adapt the thresholds to your host — the document explains how to calibrate them from your own normal-day measurements. Start in shadow mode: run the watcher and read the brief for a while before wiring the gate into your dispatch points.
 
-## Using it as a Muse skill
-
-Copy `SKILL.md` (and `reference/` alongside it) into your skills directory — Muse and Claude Code both load skills in this format — and adapt the thresholds to your host — the document explains how to calibrate them from your own normal-day measurements. Start in shadow mode: run the watcher and read the brief for a while before wiring the gate into your dispatch points.
-
 ## Honest limits
 
 Thresholds are environment-specific and were calibrated in-sample; the gate only governs dispatch points that actually call it; and the backtest demonstrates detection lead time, not that the incident would have been prevented. The skill says all of this in its own text, on purpose.
