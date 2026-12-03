@@ -1,0 +1,24 @@
+#!/bin/sh
+# db_marker.sh — 基盤枯渇マーカー（S6）を置く最小ヘルパー（参照実装）。
+#
+# 使い方： db_marker.sh <記録元> [メモ]
+#   応答生成の失敗・基盤のタイムアウトを「実際に観測した」時だけ、その場で
+#   1回だけ実行する。推測で置かない。再試行のたびに置くと escalate 判定
+#   （30分に3回）が歪むため、ループの中で連打しないこと。
+# 形式： 状態フォルダの DB_EXHAUSTION_MARKER へ「ISO時刻 記録元 メモ」を
+#   1行追記する。24時間より古い行は実行時に掃除する（ファイルは小さいまま）。
+# 置き場： 環境変数 MARKER_DB_PATH、無ければ CONGESTION_STATE_DIR、
+#   無ければこの台本のあるフォルダの congestion-state/DB_EXHAUSTION_MARKER。
+# 時刻： 環境変数 CONGESTION_TZ があればそのタイムゾーン、無ければローカル。
+set -eu
+MARKER="${MARKER_DB_PATH:-${CONGESTION_STATE_DIR:-$(dirname "$0")/congestion-state}/DB_EXHAUSTION_MARKER}"
+mkdir -p "$(dirname "$MARKER")"
+if [ -n "${CONGESTION_TZ:-}" ]; then
+  TS=$(TZ="$CONGESTION_TZ" date --iso-8601=seconds)
+else
+  TS=$(date --iso-8601=seconds)
+fi
+printf '%s %s %s\n' "$TS" "${1:-unknown}" "${2:-}" >> "$MARKER"
+# 24時間より古い行の掃除（行頭の ISO 日付で粗く切る。厳密な窓判定は見張り側）
+CUTOFF=$(date -d '24 hours ago' +%Y-%m-%dT%H:%M:%S 2>/dev/null || date -v-24H +%Y-%m-%dT%H:%M:%S)
+awk -v c="$CUTOFF" '$1 >= c' "$MARKER" > "$MARKER.tmp" && mv "$MARKER.tmp" "$MARKER"
