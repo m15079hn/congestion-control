@@ -1,3 +1,8 @@
+---
+name: congestion-control
+description: "Keeps parallel AI agent workloads from overwhelming their host. Use when running multiple subagents, background jobs, or scheduled workers on one host: a watcher assigns a congestion level (0-3) from host signals, and a concurrency gate caps new non-core work by level, with a local stop flag for cancellation and staged recovery. Includes a Python (stdlib-only) reference implementation and a replay backtest."
+license: MIT
+---
 # 基盤混雑の抑制（congestion-control）
 
 エージェント基盤の混雑を、兆候の段階で検知し、投入の規律で未然に抑えるための仕組みのパックである。見張り台本・同時実行ゲート・ブリーフ（材料ファイル）の参照実装（`reference/`）と、設計と運用の型をまとめたスキル文書である。
