@@ -13,7 +13,11 @@
 #   1. 停止フラグ（SURGE_HOLD）または停止スイッチ（GLOBAL_STOP）がある → 見送り
 #   2. ブリーフが無い・読めない・level が無い・updated_at が無い・鮮度切れ
 #      → 見送り（fail-closed。見張りが止まった時に古い level を信じない）
-#   3. level が START_CHECK_MAX_LEVEL（既定1）を超える → 見送り
+#   3. level が開始を許す最大（既定1、--heavy の時は0）を超える → 見送り
+#   3b. --heavy の時は、ブリーフの load1（signals.s0_load1）が上限
+#       （既定はコア数×2）以上でも見送る。load1 が無い・読めない時も
+#       見送る（fail-closed）。害は level 1 の窓でも起きるため、重い
+#       ジョブは「静かな時だけ始める」側に倒す。
 #   4. START_CHECK_GATE が指定されていれば concurrency_gate.py check を呼び、
 #      その結果（0=許可／3=拒否）に従う。ゲート自体の異常（0・3以外）は
 #      START_CHECK_GATE_ERROR（既定 skip＝見送り）に従う。
@@ -25,6 +29,8 @@
 #   2 = 使い方の誤り
 #
 # 使い方（ジョブの冒頭に置く）：
+#   重いジョブ（音声合成・大量生成・バックアップ等）は --heavy を付ける：
+#     bash /path/to/start_check.sh --key nightly-report --heavy || exit 0
 #   シェルで書いたジョブ：
 #     bash /path/to/start_check.sh --key nightly-report || exit 0
 #     # 見送り（3）の時はジョブを正常終了扱いで抜ける。以降が本体。
@@ -45,7 +51,10 @@
 #   START_CHECK_BRIEF       ブリーフ JSON のパス（既定：$BRIEF_DIR/congestion_brief.json）
 #   GATE_SURGE_HOLD         停止フラグのパス（既定：状態フォルダの SURGE_HOLD）
 #   GATE_STOP_SWITCH        停止スイッチのパス（既定：状態フォルダの GLOBAL_STOP）
-#   START_CHECK_MAX_LEVEL   開始を許す最大の level（既定 1）
+#   START_CHECK_MAX_LEVEL   開始を許す最大の level（既定 1。--heavy の時は
+#                           この値によらず 0 になる）
+#   START_CHECK_HEAVY_LOAD1_MAX
+#                           --heavy の時の load1 の上限（既定はコア数×2）
 #   START_CHECK_STALE_SEC   ブリーフの鮮度の上限・秒
 #                           （既定：GATE_STATE_STALE_SEC、無ければ 600）
 #   START_CHECK_GATE        concurrency_gate.py のパス（指定した時だけ check を併用）
@@ -59,12 +68,14 @@
 #   見送る（定期ジョブの開始条件として、より慎重な側に倒す）。
 set -u
 
-usage() { echo "usage: $0 [--key <作業キー>]" >&2; exit 2; }
+usage() { echo "usage: $0 [--key <作業キー>] [--heavy]" >&2; exit 2; }
 
 KEY="job"
+HEAVY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --key) [ $# -ge 2 ] || usage; KEY="$2"; shift 2 ;;
+    --heavy) HEAVY=1; shift ;;
     -h|--help) sed -n '2,/^set -u/p' "$0" | sed '$d'; exit 0 ;;
     *) usage ;;
   esac
@@ -77,6 +88,9 @@ BRIEF="${START_CHECK_BRIEF:-${BRIEF_DIR:-$STATE_DIR}/congestion_brief.json}"
 HOLD="${GATE_SURGE_HOLD:-$STATE_DIR/SURGE_HOLD}"
 STOP="${GATE_STOP_SWITCH:-$STATE_DIR/GLOBAL_STOP}"
 MAX_LEVEL="${START_CHECK_MAX_LEVEL:-1}"
+# --heavy の時は level 0 だけを許す（環境変数より引数を優先する）
+if [ "$HEAVY" -eq 1 ]; then MAX_LEVEL=0; fi
+HEAVY_LOAD1_MAX="${START_CHECK_HEAVY_LOAD1_MAX:-}"
 STALE="${START_CHECK_STALE_SEC:-${GATE_STATE_STALE_SEC:-600}}"
 PY="${START_CHECK_PYTHON:-python3}"
 
@@ -90,11 +104,12 @@ skip() {
 [ -e "$HOLD" ] && skip "停止フラグ（SURGE_HOLD）あり"
 [ -e "$STOP" ] && skip "停止スイッチ（GLOBAL_STOP）あり"
 
-# 2〜3. ブリーフの level と鮮度（読めない・古い時は fail-closed）
-VERDICT="$("$PY" - "$BRIEF" "$STALE" "$MAX_LEVEL" 2>/dev/null <<'PYEOF'
-import json, sys
+# 2〜3・3b. ブリーフの level・鮮度と、--heavy の時の load1（読めない・古い時は fail-closed）
+VERDICT="$("$PY" - "$BRIEF" "$STALE" "$MAX_LEVEL" "$HEAVY" "$HEAVY_LOAD1_MAX" 2>/dev/null <<'PYEOF'
+import json, os, sys
 from datetime import datetime, timezone
 path, stale, max_level = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+heavy = sys.argv[4] == "1"
 try:
     with open(path, encoding="utf-8") as f:
         b = json.load(f)
@@ -114,7 +129,25 @@ if age > stale:
     print("SKIP ブリーフが鮮度切れ（更新から%d秒、見張り停止の疑い）" % int(age)); sys.exit(0)
 if lv > max_level:
     print("SKIP level %d（開始を許すのは level %d まで）" % (lv, max_level)); sys.exit(0)
-print("OK level %d" % lv)
+if heavy:
+    # 重いジョブは load1 も見る。上限は既定でコア数×2。
+    lim_raw = sys.argv[5]
+    if lim_raw:
+        try:
+            lim = float(lim_raw)
+        except ValueError:
+            print("SKIP load1 の上限の指定が読めない"); sys.exit(0)
+    else:
+        lim = float((os.cpu_count() or 4) * 2)
+    sig = b.get("signals") or {}
+    l1 = sig.get("s0_load1")
+    if not isinstance(l1, (int, float)) or isinstance(l1, bool):
+        print("SKIP ブリーフに load1 が無い（重いジョブは fail-closed）"); sys.exit(0)
+    if l1 >= lim:
+        print("SKIP load1 %s（重いジョブの上限 %s 以上）" % (l1, lim)); sys.exit(0)
+    print("OK level %d load1 %s" % (lv, l1))
+else:
+    print("OK level %d" % lv)
 PYEOF
 )" || VERDICT=""
 case "$VERDICT" in
