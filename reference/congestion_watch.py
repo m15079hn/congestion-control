@@ -54,6 +54,20 @@
 #   level 1→0 とし、ブリーフに復旧を記録する。一時停止したジョブの再有効化は
 #   ブリーフの復帰手順に従ってエージェント／運用者側が行う（台本は触らない）。
 #
+# 停止フラグ（SURGE_HOLD）の自動設置と自動解除：
+#   level 2 が2標本（見張りの周期が約3分なら約6分）続いたら、見張りが
+#   SURGE_HOLD を自動で置く。既に置かれているもの（手作業で置いたものを
+#   含む）には触らない。解除は手で消す運用ではなく、各回でゲートの
+#   autolift を呼び、再開判定（resumecheck --ignore-hold）の通過で自動で
+#   行う（通過したらゲート側が改名と記録を行う）。手動ホールド
+#   （release: manual until 付き）はゲート側で解除しない。自動解除が
+#   起きた回は、通知の標しファイル（surge_hold_lift_notice.jsonl）へ
+#   1行残し、ブリーフへ last_auto_lift として載せる。台本から読み手の
+#   場（配分見直しの会議体等）へ直接送る経路は持たないため、標しと
+#   ブリーフを材料として残し、中継は読み手側の巡回が担う形を前提とする。
+#   なお、導入先の実地では「自動設置→自動解除」の一連はまだ観測して
+#   いない（未検証。BACKTEST.md の注意書きも参照）。
+#
 # 使い方：
 #   python3 congestion_watch.py            通常実行（資源見張りの末尾から）
 #   python3 congestion_watch.py --snapshot 現在の信号値だけを表示（状態を書かない）
@@ -73,6 +87,10 @@
 #   BROWSER_PROC          S4 で数えるブラウザのプロセス名（部分一致。既定 chrome）
 #   CONGESTION_TZ         時刻の基準（IANA名。既定はホストのローカル時刻）
 #   MARKER_DB_PATH        S6 マーカーの置き場（既定は状態フォルダ）
+#   CONGESTION_GATE_SCRIPT 自動解除で呼ぶゲート台本の経路（既定はこの
+#                         台本と同じフォルダの concurrency_gate.py）
+#   CONGESTION_LIFT_NOTICE 自動解除の通知の標しファイル（既定は状態
+#                         フォルダの surge_hold_lift_notice.jsonl）
 #
 # 状態：状態フォルダの congestion_state.json
 #   実行ログのバイトオフセットと、10分バケット集計（直近25時間）を保持する。
@@ -114,6 +132,15 @@ FLAG_ESCALATE = os.path.join(STATE_DIR, "CONGESTION_ESCALATE")
 FLAG_LOAD_HIGH = os.path.join(STATE_DIR, "LOAD_HIGH_ACTIVE")
 MARKER_DB = os.environ.get("MARKER_DB_PATH", os.path.join(STATE_DIR, "DB_EXHAUSTION_MARKER"))
 SURGE_HOLD = os.path.join(STATE_DIR, "SURGE_HOLD")
+GATE_SCRIPT = os.environ.get(
+    "CONGESTION_GATE_SCRIPT",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "concurrency_gate.py"))
+# 自動解除の通知の標し。自動解除が起きた回に1行ずつ追記する。台本から
+# 読み手の場へ直接送る経路は持たないため、標しファイルとブリーフ
+# （last_auto_lift）を材料として残し、中継は読み手側の巡回が担う。
+LIFT_NOTICE = os.environ.get(
+    "CONGESTION_LIFT_NOTICE",
+    os.path.join(STATE_DIR, "surge_hold_lift_notice.jsonl"))
 CORES = max(1, os.cpu_count() or 4)
 RECOVERY_HOOK_ID = os.environ.get("RECOVERY_HOOK_ID", "recovery-hook")
 SAMPLER_HOOK_ID = os.environ.get("SAMPLER_HOOK_ID", "resource-sampler")
@@ -353,6 +380,55 @@ def surge_hold_info():
         return None
 
 
+def update_level2_streak(st, level):
+    """level 2 以上の連続標本数を状態へ数える（自動設置の持続条件）。"""
+    streak = int(st.get("level2_streak") or 0)
+    streak = streak + 1 if level >= 2 else 0
+    st["level2_streak"] = streak
+    return streak
+
+
+def maybe_auto_surge_hold(level, streak, at_dt):
+    """level 2 が2標本（周期が約3分なら約6分）続いたら SURGE_HOLD を
+    自動で置く。ローカルのファイルであり戻せる。既に置かれているもの
+    （手作業で置いたものを含む）には触らない。解除は
+    maybe_auto_lift_hold（自動解除）が担う。自動で置いたら True を返す。"""
+    if level < 2 or streak < 2:
+        return False
+    if os.path.exists(SURGE_HOLD):
+        return False
+    text = (f"{at_dt.isoformat(timespec='seconds')} congestion_watch が自動設置\n"
+            "level 2 が2標本続いたため自動で置いた。"
+            "解除は resumecheck --ignore-hold の通過で自動で行う。\n")
+    tmp = SURGE_HOLD + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, SURGE_HOLD)
+    return True
+
+
+def maybe_auto_lift_hold(at_dt):
+    """SURGE_HOLD の自動解除。ゲートの autolift を呼び、再開判定
+    （resumecheck --ignore-hold）の通過で解除（改名）させる。手動
+    ホールド（release: manual until 付き）はゲート側で解除しない。
+    判定と記録はゲート側（判定ログ・イベントログ）が正本であり、
+    本関数は congestion.log へ載せる要約だけを返す。失敗しても
+    見張り本体は止めない。"""
+    if not os.path.exists(SURGE_HOLD):
+        return None
+    try:
+        out = subprocess.run(
+            [sys.executable, GATE_SCRIPT, "autolift"],
+            capture_output=True, text=True, timeout=30).stdout
+        rec = json.loads(out.strip().splitlines()[-1])
+        return {"lifted": bool(rec.get("lifted")),
+                "lifted_to": rec.get("lifted_to"),
+                "required_window_min": rec.get("required_window_min"),
+                "reason": rec.get("reason")}
+    except Exception as e:
+        return {"lifted": False, "error": type(e).__name__}
+
+
 def s0_context(st, at_dt, loads):
     """load5 の持続条件（strong 2回連続／escalate 10分）を状態と突き合わせる。
     返り値: (evaluate へ渡す ctx, 保存すべき新しい streak 状態)"""
@@ -537,7 +613,8 @@ RECOVERY_NOTE = ("復旧時：congestion の段階が 0 に戻ったら、エー
                  "元へ戻す。戻した事実は当日ログへ1行残す。")
 
 
-def write_brief(result, level, at_dt, recovered=False, warming_up=False):
+def write_brief(result, level, at_dt, recovered=False, warming_up=False,
+                last_auto_lift=None):
     os.makedirs(BRIEF_DIR, exist_ok=True)
     brief = {
         "updated_at": at_dt.isoformat(timespec="seconds"),
@@ -545,6 +622,7 @@ def write_brief(result, level, at_dt, recovered=False, warming_up=False):
         "level_name": LEVEL_NAMES[level],
         "recovered": recovered,
         "warming_up": warming_up,
+        "last_auto_lift": last_auto_lift,
         "signals": result["signals"],
         "conditions": {
             "light": [m for _, m in result["light"]],
@@ -575,7 +653,7 @@ def write_brief(result, level, at_dt, recovered=False, warming_up=False):
              f"- ブラウザ RSS 合計: {result['signals']['s4_chrome_rss_mb']} MB / MemAvailable {result['signals']['mem_available_pct']}%",
              f"- load: 1分 {result['signals']['s0_load1']} / 5分 {result['signals']['s0_load5']} / 15分 {result['signals']['s0_load15']}",
              f"- DB枯渇マーカー: 15分 {result['signals']['s6_db_marker_15m']}回 / 30分 {result['signals']['s6_db_marker_30m']}回",
-             f"- 非核の同時実行の上限（ゲート）: {brief['noncore_cap']} / SURGE_HOLD: {'あり（新規の非核投入は停止）' if brief['surge_hold'] else 'なし'}",
+             f"- 非核の同時実行の上限（ゲート）: {brief['noncore_cap']} / SURGE_HOLD: {'あり（自動解除の対象。保持中は第3区分・heavy のみ追加で停止し、段階の上限は常に効く）' if brief['surge_hold'] else 'なし'}",
              f"- 参考: 資源見張り平均実行時間(1h) {result['signals']['s5_sampler_avg_ms_1h']} ms",
              "",
              "## 当たっている条件"]
@@ -760,6 +838,10 @@ def main():
         except Exception:
             pass
 
+    # level 2 の持続（2標本）で SURGE_HOLD を自動設置する
+    streak2 = update_level2_streak(st, level)
+    auto_hold = maybe_auto_surge_hold(level, streak2, at_dt)
+
     st["level"] = level
     st["updated_at"] = at_dt.isoformat(timespec="seconds")
     if level == prev_level:
@@ -768,6 +850,26 @@ def main():
         st["runs_at_level"] = 1
     save_state(st)
     set_flag(level, at_dt)
+
+    # SURGE_HOLD の自動解除を各回で試す（通過したらゲート側が改名と
+    # 記録を行う）。ブリーフより前に行い、解除された回はブリーフにも
+    # 「なし」で出るようにする。
+    auto_lift = maybe_auto_lift_hold(at_dt)
+
+    # 自動解除が起きた回は、通知の標しファイルへ1行残し、ブリーフの
+    # last_auto_lift にも載せる（読み手側の巡回が中継する材料）。
+    if auto_lift and auto_lift.get("lifted"):
+        notice = {"ts": at_dt.isoformat(timespec="seconds"),
+                  "lifted_to": auto_lift.get("lifted_to"),
+                  "required_window_min": auto_lift.get("required_window_min")}
+        st["last_auto_lift"] = notice
+        save_state(st)
+        try:
+            os.makedirs(os.path.dirname(LIFT_NOTICE), exist_ok=True)
+            with open(LIFT_NOTICE, "a", encoding="utf-8") as f:
+                f.write(json.dumps(notice, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
 
     recovered = prev_level > 0 and level == 0
     # ブリーフは段階が変わらない間も毎回の判定で書き直す。段階が変わった
@@ -780,7 +882,8 @@ def main():
             warming = (at_dt - datetime.fromisoformat(st["initialized_at"])).total_seconds() < 3600
         except Exception:
             warming = False
-    write_brief(result, level, at_dt, recovered=recovered, warming_up=warming)
+    write_brief(result, level, at_dt, recovered=recovered, warming_up=warming,
+                last_auto_lift=st.get("last_auto_lift"))
 
     append_log({
         "ts": at_dt.isoformat(timespec="seconds"),
@@ -791,6 +894,9 @@ def main():
                        "escalate": [m for _, m in result["escalate"]],
                        "info": result["info"]},
         "oom_delta": oom_delta,
+        "level2_streak": streak2,
+        "surge_hold_auto": auto_hold,
+        "surge_hold_auto_lift": auto_lift,
     })
     return 0
 
