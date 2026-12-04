@@ -13,48 +13,136 @@
 #      スイッチでも止めない（止めてはならない基幹の仕事のため）。
 #      --core は自己申告に過ぎないため、リストに無いキーの --core は
 #      非核として扱う。核リストの雛形は core_keys.example.txt。
-#   1. 停止フラグ（状態フォルダの SURGE_HOLD）がある → 非核は全て拒否。
-#      取り消しをチャット等の送信に頼らず、ローカルのフラグで先に効かせる
-#      ための仕組み。置き方：ファイルを作り、1行目に置いた時刻、2行目以降に
-#      理由を書く。解除：ファイルを消す。再開の判断は resumecheck の条件で行う。
-#      作成・解除の最小ヘルパーは surge_hold.sh。
-#   2. 無人実行の停止スイッチ（状態フォルダの GLOBAL_STOP）がある → 非核は
-#      全て拒否（導入側に既存の停止スイッチがあれば、環境変数
+#   1. 統治系の申告（--governance）：事故対応や全体の立て直しのように、
+#      通常の区分では扱えない仕事のための区分。印として有効なのは、
+#      運用者が対話の場で事前に登録したものだけである（govern サブ
+#      コマンドで gate_governance/ へ登録し、失効は TTL 付き）。
+#      登録がある申告は、停止スイッチ・手動ホールド・level 3 の時を
+#      除いて通し、上限の数にも数えない。登録が無い申告は「未登録の
+#      統治系の申告」として判定ログへ1行記録して拒否し、待ち列へも
+#      入れない。タスクファイルや指示文の中の文字列（例：先頭行の
+#      マーカー）だけで通す仕組みは作らない。文字列は誰でも書けるため、
+#      素通りさせる印にはならない（旧版にあった文字列マーカーによる
+#      素通りは、この理由で廃止した）。
+#   2. 停止スイッチ（状態フォルダの GLOBAL_STOP）がある → 非核は全て
+#      拒否（導入側に既存の停止スイッチがあれば、環境変数
 #      GATE_STOP_SWITCH でそのパスを指す）。
-#   3. 混雑の段階（congestion_state.json の level）ごとの上限：
-#      level 0 → コア数、level 1 → 2、level 2 → 0、level 3 → 0。
-#      level 3 は全拒否に加えて運用者へのエスカレーションが要る段階であり、
-#      拒否された仕事の再開は resumecheck が通るまで行わない（キューの凍結）。
+#   3. 停止フラグ（状態フォルダの SURGE_HOLD）がある場合：
+#      - 本文に「release: manual until <ISO時刻>」があるホールドは
+#        手動ホールドとし、その時刻（設置から最長で
+#        MANUAL_HOLD_MAX_SEC、既定2時間で打ち切り）までは非核を
+#        全て拒否する。設置時刻は、本文の指紋（ハッシュ）と対で
+#        最初に観測した時刻を状態ファイルに記録して数えるため、
+#        ファイルの書き直しでは打ち切りは延びない。本文そのものが
+#        変われば別のホールドとして扱う。until の時刻が読めない
+#        ホールドは手動として扱えず、判定ログへ1行残して自動解除の
+#        対象とする。
+#      - それ以外のホールドは自動解除の対象であり、保持中は次だけを
+#        「追加で」止める。段階の上限そのものは、ホールドの有無に
+#        かかわらず常に効く（ホールドがある時だけ上限が外れると、
+#        止めたはずの場面で無制限に通る逆転が起きる）：
+#        ・負荷の区分が remote のもの: 通す（段階ごとの上限は下記）。
+#        ・第1区分と、締めまで2時間以内の第2区分: ホールドの分岐では
+#          許可で返さず、通常の判定（段階の上限・上位区分の待ち）へ
+#          進める。
+#        ・第3区分・区分の印が無いもの・負荷の区分が heavy のもの:
+#          保持中は止める（後ろ倒しの負担は重要度の低い側へ寄せる）。
+#      解除は手で消す運用ではなく、見張り（congestion_watch）の各回が
+#      autolift を呼び、再開判定（resumecheck --ignore-hold）の通過で
+#      自動で行う。通過したらフラグは
+#      SURGE_HOLD.lifted_<YYMMDD_HHMM>_auto へ改名され、判定ログと
+#      イベントログ（gate_events.jsonl）へ記録が残る。
+#      再設置の窓：前回の自動解除から REINSTALL_WINDOW_SEC（既定
+#      60分）以内に再設置されたホールドは、次の自動解除に60分の窓を
+#      要する。以後は再設置が連続するたびに倍にし、上限は120分。
+#      間隔が空いた再設置では既定の30分へ戻る。
+#   4. 混雑の段階（congestion_state.json の level）ごとの上限：
+#      通常の区分は level 0 → コア数、level 1 → 2、level 2 → 0、
+#      level 3 → 0。level 3 は全拒否に加えて運用者へのエスカレーション
+#      が要る段階であり、拒否された仕事の再開は resumecheck が通る
+#      まで行わない（キューの凍結）。
+#      remote 区分の上限は level 0 → コア数、level 1 → 2、
+#      level 2 → 1、level 3 → 0（計算が箱の外で走り、箱の側は接続
+#      1本だけの委嘱を、箱の中の上限で一律に止めないための区分）。
 #      状態ファイルが無い・壊れている・鮮度切れ（更新から
-#      GATE_STATE_STALE_SEC 秒、既定600秒を超えた）の場合は「段階不明」と
-#      して非核を拒否する（fail-closed）。見張りが止まると段階は古くなる
-#      ため、鮮度を見ずに古い level を信じ続けないための扱いである。
+#      GATE_STATE_STALE_SEC 秒、既定600秒を超えた）の場合は「段階
+#      不明」として非核を拒否する（fail-closed）。見張りが止まると
+#      段階は古くなるため、鮮度を見ずに古い level を信じ続けない
+#      ための扱いである。
+#
+# 負荷の区分（--load-class remote|local|heavy）：
+#   remote: 計算が箱の外（外部の実行基盤や相手先）で走り、箱の側は
+#           接続（SSH・HTTP）だけのもの。停止フラグ（手動ホールドを
+#           除く）を通し、段階ごとの上限は remote 用の表に従う。
+#   local : 箱の中で計算が走るもの（既定。従来どおりの上限）。
+#   heavy : 重い部類。停止フラグ保持中の素通しの対象外とする。
+#
+# 優先順位の区分（--tier 1|2|3）と待ち列（gate_queue/）：
+#   第1区分＝利用者が随時依頼したタスク、第2区分＝期限のある納品物、
+#   第3区分＝裏で回るだけの継続生産・定期の重い処理。
+#   上位区分（番号の小さい区分）の待ちが待ち列にある間は、スロットが
+#   空いていても下位区分を通さない。拒否された acquire は待ち列へ
+#   自動で登録され（待ちの同一性は --qkey、省略時は --key）、許可
+#   された acquire は自分の待ち登録を自動で解除する。待ちの失効は
+#   --deadline（締めの時刻）優先、無ければ既定の TTL
+#   （QUEUE_DEFAULT_TTL_MIN、既定30分）であり、締めを過ぎた待ちが
+#   下位を塞ぎ続けることはない。check は判定だけで、待ち登録は
+#   しない。核と統治系は区分の対象外であり、待ち列にも入れない。
+#   tiercheck は停止フラグ・停止スイッチと上位区分の待ちだけを見る
+#   判定（level・上限は見ない）で、定期ジョブの開始時チェックが
+#   使う。停止フラグの扱いは acquire と同じ通し分けである。
 #
 # 使い方：
-#   concurrency_gate.py check   --key <作業キー> [--core]
+#   concurrency_gate.py check   --key <作業キー> [--core] [--tier <1|2|3>]
+#       [--qkey <待ちのキー>] [--load-class <remote|local|heavy>]
+#       [--governance] [--deadline <ISO時刻>]
 #       判定だけを行う（スロットは取らない）。終了コード 0=許可 / 3=拒否。
 #       ただし副作用として、滞留スロットの掃除と判定ログへの記録は行う
 #       （読み取り専用ではない）。
-#   concurrency_gate.py acquire --key <作業キー> [--core] [--pid <実行本体のPID>]
+#   concurrency_gate.py acquire --key <作業キー> [check と同じ印]
+#       [--pid <実行本体のPID>] [--ttl-min <待ちの TTL（分）>]
 #       許可ならスロットを取り（gate_slots/ に記録）、0 で返る。拒否なら 3。
 #       実行が終わったら release を必ず呼ぶ。--pid には実行本体の PID を
 #       渡すこと（既定の親 PID は、ラッパーが即座に抜ける形や常駐プロセス
 #       から呼ぶ形では実態とずれる。SKILL.md の使い方を参照）。
 #   concurrency_gate.py release --key <作業キー>
+#   concurrency_gate.py tiercheck --tier <1|2|3> [--qkey <待ちのキー>]
+#       [--deadline <ISO時刻>]
+#       停止フラグ・停止スイッチと上位区分の待ちだけを見る判定。
+#       0=開始してよい / 3=待つ。
+#   concurrency_gate.py enqueue --key <待ちのキー> --tier <1|2|3>
+#       [--deadline <ISO時刻>] [--ttl-min <分>]   待ち列へ登録する。
+#   concurrency_gate.py dequeue --key <待ちのキー>   待ち列から外す。
+#   concurrency_gate.py queuestatus   待ち列の区分ごとの件数と中身。
 #   concurrency_gate.py status
-#       現在の段階・上限・使用中スロット・フラグの有無を表示する。
-#   concurrency_gate.py resumecheck
-#       並行波の再開条件を congestion.log の直近30分で判定する：全ての記録が
-#       level <= 1、load5 < 既定の light 閾値、MemAvailable >= 15% で、
-#       30分を覆う記録（5件以上）があること。併せて現在の実測も同じ条件で
-#       見る。終了コード 0=再開可 / 3=まだ。
+#       現在の段階・上限・使用中スロット・フラグの有無・待ち列を表示する。
+#   concurrency_gate.py resumecheck [--ignore-hold] [--window-min <分>]
+#       並行波の再開条件を congestion.log の標本で判定する：
+#       level <= 1 は窓（既定30分）の全記録、load5 の上限は直近15分の
+#       標本だけ、MemAvailable の下限は現在値と直近3標本（見張りの
+#       周期が約3分なら約9分）で見る。古い標本の悪い値を、回復後の
+#       判定に引きずらないための扱いである。メモリの条件だけで
+#       不合格の時は、level 0 が max(60分, 窓) 続いていれば合格とする
+#       救済があるが、これは安全側を譲る判断であり、--ignore-hold
+#       （自動解除の判定）の時だけ有効とする。従来形の判定（キューの
+#       解禁判定を含む）には効かせない。救済を使う場合は、メモリの
+#       対処（常駐ブラウザの上限処置など）と対で使うこと。
+#       --ignore-hold を付けると停止フラグの存在自体は理由に数えない
+#       （自動解除の判定用。手動ホールドの有無は manual_hold で返す）。
+#       終了コード 0=再開可 / 3=まだ。
+#   concurrency_gate.py autolift
+#       停止フラグの自動解除（見張りの各回から呼ばれる）。手動ホール
+#       ドは解除しない。通過したら改名と記録を行い、終了コードは
+#       解除の有無によらず 0。
+#   concurrency_gate.py govern --key <キー> [--ttl-min <分>]
+#       統治系の登録（運用者の対話の場でのみ行う。既定 TTL 120分）。
+#   concurrency_gate.py ungovern --key <キー>   統治系の登録を外す。
 #
-# 再開の順序について：本ゲートが担うのは上限と再開条件の判定までであり、
-# キュー自体は呼び出し側が持つ。再開時の順序付け（区分つき再開：利用者の
-# 随時依頼→期限のある納品物→裏の継続生産の順で流し、上位が空になるまで
-# 下位は開始しない）の設計は SKILL.md の「再開の優先順位（区分つき再開）」
-# にあるが、区分の強制は本実装には含まれておらず、呼び出し側の再投入の
-# 段取りとして実装側に残る。
+# 再開の順序について：本ゲートは上限と再開条件に加えて、待ち列と
+# 区分の判定を持つ。解禁後は区分の順に流す（上位が空になるまで下位は
+# 開始しない）段取りは SKILL.md の「再開の優先順位（区分つき再開）」
+# にある。待ち列の掃除と区分の判定は本実装が担い、実際にどの待ちから
+# 再投入するか（ドレイン）の駆動は呼び出し側の役目である。
 #
 # スロットの掃除：PID が死んでいるもの、最大滞留時間（環境変数
 # GATE_SLOT_MAX_AGE_SEC、既定6時間）を超えたものは呼び出し時に滞留として
@@ -68,6 +156,14 @@
 # 別の作業キーロックの役目であり、本ゲートの範囲外）。
 # acquire は排他ロック（gate_slots/.lock への flock）の中で数え直しから
 # 書き込みまでを行うため、同時呼び出しで上限を超えることはない。
+# ホールド状態ファイル（surge_hold_auto.json）の「読む→直す→書く」も
+# flock で直列化し、一時ファイル名はプロセスごとに一意にする（複数の
+# ジョブが同時に始まる時に、初回観測時刻などの記録が競合で失われる
+# 窓を塞ぐため）。
+# 時刻の読み：タイムゾーンを持たない時刻文字列（締め・until 等）は、
+# 設定したタイムゾーン（CONGESTION_TZ、既定はホストのローカル時刻）
+# の時刻として読む。ゲートと開始時チェックで読みをそろえること
+# （片方だけ端末の地方時で読むと、UTC 環境では9時間級のずれになる）。
 # 記録：状態フォルダの concurrency_gate.log（JSONL、判定の全件。
 # 2000行を超えたら末尾1000行へ切り詰める）。
 # 環境変数の一覧は SKILL.md の「環境変数」表を正とする。
@@ -76,13 +172,15 @@
 # ブリーフを読む運用で縛る。
 
 import argparse
+import contextlib
 import fcntl
 import hashlib
 import json
 import os
+import re
 import sys
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 
@@ -96,8 +194,7 @@ def _tz():
     return datetime.now().astimezone().tzinfo
 
 
-JST = _tz()  # 変数名は互換のため残すが、実体は導入先のタイムゾーン
-HOME = os.path.expanduser("~")
+TZ = _tz()  # 導入先のタイムゾーン（CONGESTION_TZ、既定はホストのローカル時刻）
 OPS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "congestion-state")
 STATE_DIR = os.environ.get("CONGESTION_STATE_DIR", OPS)
 CONGESTION_STATE = os.path.join(STATE_DIR, "congestion_state.json")
@@ -105,20 +202,46 @@ CONGESTION_LOG = os.path.join(STATE_DIR, "congestion.log")
 SURGE_HOLD = os.environ.get("GATE_SURGE_HOLD", os.path.join(STATE_DIR, "SURGE_HOLD"))
 STOP_SWITCH = os.environ.get("GATE_STOP_SWITCH", os.path.join(STATE_DIR, "GLOBAL_STOP"))
 SLOTS_DIR = os.environ.get("GATE_SLOTS_DIR", os.path.join(STATE_DIR, "gate_slots"))
+QUEUE_DIR = os.environ.get("GATE_QUEUE_DIR", os.path.join(STATE_DIR, "gate_queue"))
 GATE_LOG = os.environ.get("GATE_LOG", os.path.join(STATE_DIR, "concurrency_gate.log"))
 CORE_KEYS_FILE = os.environ.get("GATE_CORE_KEYS", os.path.join(STATE_DIR, "core_keys.txt"))
+GOV_DIR = os.environ.get("GATE_GOVERNANCE_DIR", os.path.join(STATE_DIR, "gate_governance"))
+HOLD_STATE = os.environ.get("GATE_HOLD_STATE", os.path.join(STATE_DIR, "surge_hold_auto.json"))
+EVENT_LOG = os.environ.get("GATE_EVENT_LOG", os.path.join(STATE_DIR, "gate_events.jsonl"))
 CORES = max(1, os.cpu_count() or 4)
+# ---- 上限の表（設定値。既定値の根拠は 2026-12-04 の実測：4コアの箱で
+# 通常区分は level 0 で 4 本までが安定域だった。コア数連動を既定とする） ----
 CAPS = {0: CORES, 1: 2, 2: 0, 3: 0}
+REMOTE_CAPS = {0: CORES, 1: 2, 2: 1, 3: 0}
 STATE_STALE_SEC = int(os.environ.get("GATE_STATE_STALE_SEC", "600"))
 SLOT_MAX_AGE_SEC = int(os.environ.get("GATE_SLOT_MAX_AGE_SEC", str(6 * 3600)))
+QUEUE_DEFAULT_TTL_MIN = float(os.environ.get("GATE_QUEUE_TTL_MIN", "30"))
+GOV_DEFAULT_TTL_MIN = float(os.environ.get("GATE_GOVERNANCE_TTL_MIN", "120"))
+MANUAL_HOLD_MAX_SEC = int(os.environ.get("GATE_MANUAL_HOLD_MAX_SEC", str(2 * 3600)))
+REINSTALL_WINDOW_SEC = int(os.environ.get("GATE_REINSTALL_WINDOW_SEC", "3600"))
+# 再開判定の閾値（既定値の根拠は 2026-12-04 の実測：load5 の light 閾値は
+# コア数×2、MemAvailable の下限は 15%）
+RESUME_LOAD5_MAX = float(os.environ.get("GATE_RESUME_LOAD5_MAX", str(CORES * 2)))
+RESUME_MEM_MIN_PCT = float(os.environ.get("GATE_RESUME_MEM_MIN_PCT", "15"))
+TIER2_DEADLINE_SEC = 2 * 3600  # ホールド保持中に第2区分を通す締めの間際
+
+_MANUAL_RE = re.compile(r"release:\s*manual\s+until\s+(\S+)")
 
 
-def now_jst():
-    return datetime.now(JST)
+def now_local():
+    return datetime.now(TZ)
+
+
+def _parse_ts(s):
+    """ISO時刻を読む。タイムゾーンが無ければ設定タイムゾーンとして読む。"""
+    dt = datetime.fromisoformat(s)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=TZ)
+    return dt
 
 
 def log_gate(rec):
-    rec = {"ts": now_jst().isoformat(timespec="seconds"), **rec}
+    rec = {"ts": now_local().isoformat(timespec="seconds"), **rec}
     try:
         os.makedirs(os.path.dirname(GATE_LOG), exist_ok=True)
         with open(GATE_LOG, "a", encoding="utf-8") as f:
@@ -146,7 +269,7 @@ def congestion_level():
     upd = st.get("updated_at")
     if upd:
         try:
-            age = (now_jst() - datetime.fromisoformat(upd)).total_seconds()
+            age = (now_local() - _parse_ts(upd)).total_seconds()
             if age > STATE_STALE_SEC:
                 return None, f"状態が鮮度切れ（更新から {int(age)} 秒、見張り停止の疑い）"
         except Exception:
@@ -169,6 +292,8 @@ def is_core_key(key):
             return True
     return False
 
+
+# ---------------------------------------------------------------- スロット
 
 def _slot_files():
     if not os.path.isdir(SLOTS_DIR):
@@ -200,7 +325,7 @@ def prune_slots():
             continue
         try:
             pid = int(slot.get("pid") or 0)
-            started = datetime.fromisoformat(slot["started_at"])
+            started = _parse_ts(slot["started_at"])
             alive = False
             if pid > 0:
                 try:
@@ -208,7 +333,7 @@ def prune_slots():
                     alive = True
                 except OSError:
                     alive = False
-            age = (now_jst() - started).total_seconds()
+            age = (now_local() - started).total_seconds()
         except Exception:
             continue
         if alive and age <= SLOT_MAX_AGE_SEC:
@@ -231,55 +356,427 @@ def slot_lock():
     return fd
 
 
-def evaluate_gate(core, key=""):
-    """(許可か, 理由, 段階, 上限, 非核の使用中数) を返す。"""
+# ---------------------------------------------------------------- 待ち列
+
+def _queue_fname(qkey):
+    return "".join(c if c.isalnum() or c in "-_" else "_" for c in qkey) + ".json"
+
+
+def prune_queue():
+    """失効した待ちを除き、生きている待ち列の一覧を返す。"""
+    live = []
+    if not os.path.isdir(QUEUE_DIR):
+        return live
+    for name in sorted(os.listdir(QUEUE_DIR)):
+        if not name.endswith(".json"):
+            continue
+        path = os.path.join(QUEUE_DIR, name)
+        try:
+            with open(path, encoding="utf-8") as f:
+                ent = json.load(f)
+            exp = _parse_ts(ent["expires_at"])
+            if exp > now_local() and int(ent.get("tier") or 0) in (1, 2, 3):
+                live.append(ent)
+                continue
+            os.remove(path)
+        except Exception:
+            continue
+    return live
+
+
+def queue_counts(entries=None):
+    counts = {1: 0, 2: 0, 3: 0}
+    for ent in (entries if entries is not None else prune_queue()):
+        tier = ent.get("tier")
+        if tier in counts:
+            counts[tier] += 1
+    return counts
+
+
+def higher_wait(tier, exclude_qkey=None):
+    """自分より上位（番号の小さい）区分の待ちを (件数, 最上位の区分) で返す。"""
+    if tier is None:
+        return 0, None
+    hits = [e for e in prune_queue()
+            if isinstance(e.get("tier"), int) and e["tier"] < tier
+            and e.get("key") != exclude_qkey]
+    if not hits:
+        return 0, None
+    return len(hits), min(e["tier"] for e in hits)
+
+
+def enqueue_wait(qkey, tier, deadline=None, ttl_min=None):
+    """待ち列へ登録する（同じキーは上書きで更新）。失効は deadline 優先。"""
+    os.makedirs(QUEUE_DIR, exist_ok=True)
+    at = now_local()
+    if deadline:
+        exp = _parse_ts(deadline)
+    else:
+        ttl = ttl_min if ttl_min is not None else QUEUE_DEFAULT_TTL_MIN
+        exp = at + timedelta(minutes=ttl)
+    ent = {"key": qkey, "tier": tier,
+           "enqueued_at": at.isoformat(timespec="seconds"),
+           "expires_at": exp.isoformat(timespec="seconds")}
+    path = os.path.join(QUEUE_DIR, _queue_fname(qkey))
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(ent, f, ensure_ascii=False)
+    os.replace(tmp, path)
+    return ent
+
+
+def dequeue_wait(qkey):
+    path = os.path.join(QUEUE_DIR, _queue_fname(qkey))
+    existed = os.path.exists(path)
+    if existed:
+        try:
+            os.remove(path)
+        except OSError:
+            existed = False
+    return existed
+
+
+# ------------------------------------------------------- ホールドと統治系
+
+def read_hold():
+    """SURGE_HOLD の (有無, 本文, mtime) を返す。"""
+    try:
+        st = os.stat(SURGE_HOLD)
+        with open(SURGE_HOLD, encoding="utf-8") as f:
+            text = f.read()
+        return True, text, datetime.fromtimestamp(st.st_mtime, TZ)
+    except OSError:
+        return False, "", None
+
+
+def _hold_fingerprint(text):
+    return hashlib.sha256((text or "").encode("utf-8")).hexdigest()[:16]
+
+
+def load_hold_state():
+    try:
+        with open(HOLD_STATE, encoding="utf-8") as f:
+            st = json.load(f)
+        if isinstance(st, dict):
+            return st
+    except Exception:
+        pass
+    return {"last_auto_lift_at": None, "reinstall_streak": 0}
+
+
+def save_hold_state(st):
+    try:
+        os.makedirs(os.path.dirname(HOLD_STATE), exist_ok=True)
+        # 一時ファイル名はプロセスごとに一意にする（固定名だと同時書き
+        # 込みで衝突する）
+        tmp = HOLD_STATE + ".tmp.%d" % os.getpid()
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(st, f, ensure_ascii=False)
+        os.replace(tmp, HOLD_STATE)
+    except OSError:
+        pass
+
+
+@contextlib.contextmanager
+def _hold_state_lock():
+    """HOLD_STATE の「読む→直す→書く」を直列化する flock。ロックが
+    取れない環境ではロック無しで続ける（判定そのものは止めない）。"""
+    fd = None
+    try:
+        os.makedirs(os.path.dirname(HOLD_STATE), exist_ok=True)
+        fd = os.open(HOLD_STATE + ".lock", os.O_CREAT | os.O_RDWR, 0o644)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    except OSError:
+        if fd is not None:
+            os.close(fd)
+        fd = None
+    try:
+        yield
+    finally:
+        if fd is not None:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            os.close(fd)
+
+
+def hold_installed_at(text, mtime):
+    """ホールドの設置時刻を返す。手動ホールド（manual until の印がある
+    もの）については、ファイルの mtime ではなく「最初に観測した時刻」
+    を、本文の指紋と対で状態ファイルへ記録して以後はそちらを使う。
+    同じ本文のまま書き直しても設置時刻は動かないため、最長の打ち切り
+    が書き直しで延長されることはない。本文そのものが変われば別の
+    ホールドとして扱う。手動の印が無いホールドは mtime を返す。"""
+    if mtime is None:
+        return None
+    if not _MANUAL_RE.search(text or ""):
+        return mtime
+    fp = _hold_fingerprint(text)
+    with _hold_state_lock():
+        st = load_hold_state()
+        seen = st.get("manual_first_seen")
+        if not isinstance(seen, dict):
+            seen = {}
+        if fp in seen:
+            try:
+                return _parse_ts(seen[fp])
+            except Exception:
+                pass
+        seen[fp] = mtime.isoformat(timespec="seconds")
+        if len(seen) > 8:
+            for k in list(seen.keys())[:-8]:
+                del seen[k]
+        st["manual_first_seen"] = seen
+        save_hold_state(st)
+    return mtime
+
+
+def _warn_unparseable_manual_until(text):
+    """manual until の時刻が読めないホールドを、指紋ごとに1回だけ
+    判定ログへ残す（黙って自動解除の対象へ倒さないための記録）。"""
+    fp = _hold_fingerprint(text)
+    with _hold_state_lock():
+        st = load_hold_state()
+        warned = st.get("manual_unparseable_warned")
+        if not isinstance(warned, list):
+            warned = []
+        if fp in warned:
+            return
+        warned.append(fp)
+        st["manual_unparseable_warned"] = warned[-8:]
+        save_hold_state(st)
+    log_gate({"action": "manual_hold_unparseable_until",
+              "fingerprint": fp,
+              "note": "SURGE_HOLD の release: manual until の時刻が読めない"
+                      "ため手動ホールドとして扱えない（自動解除の対象と"
+                      "して扱う）"})
+
+
+def manual_hold_until(text, installed_at):
+    """本文に「release: manual until <ISO>」があるホールドの手動扱いの
+    終了時刻を返す（設置から最長 MANUAL_HOLD_MAX_SEC で打ち切る。
+    設置時刻は hold_installed_at が返す初回観測時刻であり、書き直し
+    では延びない）。手動扱いでなければ None、期限を過ぎていれば過去
+    の時刻を返す（呼び出し側で現在と比較）。until の時刻が読めない
+    時は None を返し、判定ログへ1行残す。"""
+    if installed_at is None:
+        return None
+    m = _MANUAL_RE.search(text or "")
+    if not m:
+        return None
+    try:
+        until = _parse_ts(m.group(1))
+    except Exception:
+        _warn_unparseable_manual_until(text)
+        return None
+    cap = installed_at + timedelta(seconds=MANUAL_HOLD_MAX_SEC)
+    return min(until, cap)
+
+
+def _deadline_within(deadline, sec):
+    """締め（ISO時刻）まで sec 秒以内かを返す。締めが無い・読めない
+    時は False（通し分けでは「間際ではない」側に倒す）。"""
+    if not deadline:
+        return False
+    try:
+        dl = _parse_ts(deadline)
+    except Exception:
+        return False
+    return (dl - now_local()).total_seconds() <= sec
+
+
+def _gov_fname(key):
+    return "".join(c if c.isalnum() or c in "-_" else "_" for c in key) + ".json"
+
+
+def governance_registered(key, qkey=None):
+    """統治系の登録先に生きている登録があるかを返す。対象キーは key と
+    qkey のどちらか（acquire では qkey が待ちの同一性）。失効した登録
+    は読みのついでに除く。"""
+    targets = {k for k in (key, qkey) if k}
+    if not targets or not os.path.isdir(GOV_DIR):
+        return False
+    for name in os.listdir(GOV_DIR):
+        path = os.path.join(GOV_DIR, name)
+        try:
+            with open(path, encoding="utf-8") as f:
+                ent = json.load(f)
+            exp = _parse_ts(ent["expires_at"])
+            if exp <= now_local():
+                os.remove(path)
+                continue
+            if ent.get("key") in targets:
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def required_window_min(hold_installed):
+    """このホールドの自動解除に要する回復窓（分）を返す。
+    前回の自動解除から REINSTALL_WINDOW_SEC 以内に再設置された
+    ホールドは60分、以後は連続するたびに倍（上限120分）。それ以外は
+    既定の30分。(窓, 連続回数) を返す。"""
+    st = load_hold_state()
+    last = st.get("last_auto_lift_at")
+    if not last or hold_installed is None:
+        return 30, 0
+    try:
+        last_dt = _parse_ts(last)
+    except Exception:
+        return 30, 0
+    gap = (hold_installed - last_dt).total_seconds()
+    if gap < 0 or gap > REINSTALL_WINDOW_SEC:
+        return 30, 0
+    streak = int(st.get("reinstall_streak") or 0) + 1
+    return min(60 * (2 ** (streak - 1)), 120), streak
+
+
+# ---------------------------------------------------------------- 判定
+
+def evaluate_gate(core=False, key="", tier=None, qkey=None, load_class=None,
+                  governance=False, deadline=None):
+    """(許可か, 理由, 段階, 上限, 非核の使用中数, 追加情報) を返す。
+    判定順序はファイル冒頭のコメントが正本。"""
     level, level_note = congestion_level()
     slots = prune_slots()
-    used = sum(1 for s in slots if not s.get("core"))
+    used = sum(1 for s in slots if not s.get("core") and not s.get("governance"))
+    used_remote = sum(1 for s in slots
+                      if not s.get("core") and not s.get("governance")
+                      and s.get("load_class") == "remote")
+    extra = {"load_class": load_class, "governance": False}
     if core and is_core_key(key):
-        return True, "核リストに載っている核の仕事（常に通す）", level, None, used
-    if core and key:
-        core = False  # リストに無い --core は自己申告として扱わず非核にする
-    if os.path.exists(SURGE_HOLD):
-        return False, "SURGE_HOLD が置かれている（取り消し・停止が先に効いている）", level, 0, used
+        return True, "核リストに載っている核の仕事（常に通す）", level, None, used, extra
+    # リストに無い --core は自己申告として扱わず、以下は非核として進む
+    hold_exists, hold_text, hold_at = read_hold()
+    hold_installed = hold_installed_at(hold_text, hold_at) if hold_exists else None
+    manual_until = manual_hold_until(hold_text, hold_installed) if hold_exists else None
+    manual_active = manual_until is not None and manual_until > now_local()
+    extra["manual_hold"] = bool(manual_active)
+    if governance:
+        if not governance_registered(key, qkey):
+            extra["unregistered_governance_claim"] = True
+            return (False,
+                    "未登録の統治系の申告（登録が無い）ため拒否",
+                    level, 0, used, extra)
+        extra["governance"] = True
+        if os.path.exists(STOP_SWITCH):
+            return False, "停止スイッチ（GLOBAL_STOP）がある", level, 0, used, extra
+        if manual_active:
+            return False, "手動ホールドが有効なため統治系も止める", level, 0, used, extra
+        if level is None:
+            return False, f"混雑の段階が不明（{level_note}）。安全側に倒して拒否", level, 0, used, extra
+        if level >= 3:
+            return False, "統治系でも level 3 では止める", level, 0, used, extra
+        return True, "統治系（登録済み）は level 3 以外では通す", level, None, used, extra
     if os.path.exists(STOP_SWITCH):
-        return False, "停止スイッチ（GLOBAL_STOP）がある", level, 0, used
+        return False, "停止スイッチ（GLOBAL_STOP）がある", level, 0, used, extra
     if level is None:
-        return False, f"混雑の段階が不明（{level_note}）。安全側に倒して拒否", level, 0, used
+        return False, f"混雑の段階が不明（{level_note}）。安全側に倒して拒否", level, 0, used, extra
+    if hold_exists:
+        if manual_active:
+            return (False,
+                    f"SURGE_HOLD が手動ホールドとして置かれている（manual until {manual_until.isoformat(timespec='seconds')}）",
+                    level, 0, used, extra)
+        # 自動解除の対象のホールド：保持中でも区分によって通す
+        if load_class == "remote":
+            cap = REMOTE_CAPS.get(level, 0)
+            if level >= 3:
+                return False, "remote 区分でも level 3 では止める", level, cap, used, extra
+            # 上位区分の待ちは、ホールドが無い時の remote 判定と同じに
+            # 見る（保持中だけ待ちを見ない小さな逆転を作らない）
+            if tier is not None:
+                n, top = higher_wait(tier, exclude_qkey=qkey)
+                if n:
+                    return False, f"上位区分（第{top}区分）の待ちが {n} 件あるため、第{tier}区分は開始しない", level, cap, used, extra
+            if used_remote >= cap:
+                return False, f"remote 区分の上限 {cap} に達している（使用中 {used_remote}）", level, cap, used, extra
+            return (True,
+                    f"remote 区分は SURGE_HOLD を通す（level {level} の上限 {cap} の内側、使用中 {used_remote}）",
+                    level, cap, used, extra)
+        if load_class == "heavy":
+            return False, "heavy 区分は SURGE_HOLD の保持中は通さない", level, 0, used, extra
+        if tier == 2:
+            if not _deadline_within(deadline, TIER2_DEADLINE_SEC):
+                return False, "第2区分は締めまで2時間を超えるため SURGE_HOLD の保持中は止める", level, 0, used, extra
+        elif tier != 1:
+            return False, "SURGE_HOLD が置かれている（自動解除の対象。第3区分と無印は保持中は止める）", level, 0, used, extra
+        # 第1区分と、締めまで2時間以内の第2区分は、ホールドの分岐では
+        # 許可で返さず、このまま通常の判定（段階の上限・上位区分の
+        # 待ち）へ進める。ホールドがある時だけ上限が外れる逆転
+        # （ホールドが無い時より緩くなる）を防ぐためであり、通し分け
+        # の対象であることは追加情報へ残す。
+        extra["hold_pass_through"] = True
+    if load_class == "remote":
+        cap = REMOTE_CAPS.get(level, 0)
+        if tier is not None:
+            n, top = higher_wait(tier, exclude_qkey=qkey)
+            if n:
+                return False, f"上位区分（第{top}区分）の待ちが {n} 件あるため、第{tier}区分は開始しない", level, cap, used, extra
+        if used_remote >= cap:
+            return False, f"混雑 level {level} の remote 上限 {cap} に達している（使用中 {used_remote}）", level, cap, used, extra
+        return True, f"level {level} の remote 上限 {cap} の内側（使用中 {used_remote}）", level, cap, used, extra
     cap = CAPS.get(level, 0)
+    if tier is not None:
+        n, top = higher_wait(tier, exclude_qkey=qkey)
+        if n:
+            return False, f"上位区分（第{top}区分）の待ちが {n} 件あるため、第{tier}区分は開始しない", level, cap, used, extra
     if used >= cap:
-        return False, f"混雑 level {level} の非核上限 {cap} に達している（使用中 {used}）", level, cap, used
-    return True, f"level {level} の上限 {cap} の内側（使用中 {used}）", level, cap, used
+        return False, f"混雑 level {level} の非核上限 {cap} に達している（使用中 {used}）", level, cap, used, extra
+    return True, f"level {level} の上限 {cap} の内側（使用中 {used}）", level, cap, used, extra
+
+
+def _gate_kwargs(args):
+    return {"core": args.core, "key": args.key, "tier": args.tier,
+            "qkey": args.qkey or args.key, "load_class": args.load_class,
+            "governance": args.governance, "deadline": args.deadline}
 
 
 def cmd_check(args):
-    ok, reason, level, cap, used = evaluate_gate(args.core, args.key)
-    out = {"action": "check", "key": args.key, "core": args.core and is_core_key(args.key), "allow": ok,
-           "reason": reason, "level": level, "cap": cap, "noncore_running": used}
+    ok, reason, level, cap, used, extra = evaluate_gate(**_gate_kwargs(args))
+    out = {"action": "check", "key": args.key,
+           "core": args.core and is_core_key(args.key), "tier": args.tier,
+           "qkey": args.qkey or args.key, "allow": ok,
+           "reason": reason, "level": level, "cap": cap,
+           "noncore_running": used, **extra}
     log_gate(out)
     print(json.dumps(out, ensure_ascii=False))
     return 0 if ok else 3
 
 
 def cmd_acquire(args):
+    qkey = args.qkey or args.key
     lock_fd = slot_lock()
     try:
-        ok, reason, level, cap, used = evaluate_gate(args.core, args.key)
+        ok, reason, level, cap, used, extra = evaluate_gate(**_gate_kwargs(args))
         eff_core = args.core and is_core_key(args.key)
-        out = {"action": "acquire", "key": args.key, "core": eff_core, "allow": ok,
-               "reason": reason, "level": level, "cap": cap, "noncore_running": used}
+        out = {"action": "acquire", "key": args.key, "core": eff_core,
+               "tier": args.tier, "qkey": qkey, "allow": ok,
+               "reason": reason, "level": level, "cap": cap,
+               "noncore_running": used, **extra}
         if ok:
             run_id = uuid.uuid4().hex[:12]
             digest = hashlib.sha256(args.key.encode("utf-8")).hexdigest()[:12]
             fname = f"{digest}-{run_id}.json"
-            slot = {"key": args.key, "core": eff_core, "run_id": run_id,
+            slot = {"key": args.key, "core": eff_core, "tier": args.tier,
+                    "load_class": args.load_class,
+                    "governance": bool(extra.get("governance")),
+                    "run_id": run_id,
                     "pid": args.pid or os.getppid(),
-                    "started_at": now_jst().isoformat(timespec="seconds")}
+                    "started_at": now_local().isoformat(timespec="seconds")}
             tmp = os.path.join(SLOTS_DIR, fname + ".tmp")
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(slot, f, ensure_ascii=False)
             os.replace(tmp, os.path.join(SLOTS_DIR, fname))
             out["slot"] = fname
+            if not eff_core and args.tier is not None:
+                out["dequeued"] = dequeue_wait(qkey)
+        elif (not eff_core and args.tier is not None
+              and not extra.get("unregistered_governance_claim")):
+            out["queued"] = enqueue_wait(qkey, args.tier,
+                                         deadline=args.deadline,
+                                         ttl_min=args.ttl_min)
     finally:
         fcntl.flock(lock_fd, fcntl.LOCK_UN)
         os.close(lock_fd)
@@ -304,67 +801,103 @@ def cmd_release(args):
     return 0
 
 
-def cmd_status(args):
-    level, level_note = congestion_level()
-    slots = prune_slots()
-    out = {"level": level, "level_note": level_note,
-           "cap": CAPS.get(level) if level is not None else None,
-           "surge_hold": os.path.exists(SURGE_HOLD),
-           "stop_switch": os.path.exists(STOP_SWITCH),
-           "slots": slots,
-           "noncore_running": sum(1 for s in slots if not s.get("core"))}
+def cmd_tiercheck(args):
+    """停止フラグ・停止スイッチと上位区分の待ちだけを見る判定
+    （level・上限は見ない）。停止フラグの扱いは evaluate_gate の
+    通し分けと揃える：手動ホールドは全区分を止め、自動ホールドは
+    第3区分だけを止める。第2区分は呼び出し側が持つ締め
+    （--deadline）で判定し、締めまで2時間以内なら通す。第1区分は
+    ホールドでは止めない。"""
+    if os.path.exists(STOP_SWITCH):
+        ok, reason = False, "停止スイッチ（GLOBAL_STOP）がある"
+    else:
+        hold_reason = None
+        hold_exists, hold_text, hold_at = read_hold()
+        if hold_exists:
+            installed = hold_installed_at(hold_text, hold_at)
+            manual_until = manual_hold_until(hold_text, installed)
+            if manual_until is not None and manual_until > now_local():
+                hold_reason = (f"SURGE_HOLD が手動ホールドとして置かれている"
+                               f"（manual until {manual_until.isoformat(timespec='seconds')}）")
+            elif args.tier == 3:
+                hold_reason = "SURGE_HOLD（自動解除の対象）の保持中は第3区分を止める"
+            elif args.tier == 2 and not _deadline_within(args.deadline, TIER2_DEADLINE_SEC):
+                hold_reason = "第2区分は締めまで2時間を超えるため SURGE_HOLD の保持中は止める"
+        if hold_reason is not None:
+            ok, reason = False, hold_reason
+        else:
+            n, top = higher_wait(args.tier, exclude_qkey=args.qkey)
+            if n:
+                ok, reason = False, f"上位区分（第{top}区分）の待ちが {n} 件あるため、第{args.tier}区分は開始しない"
+            else:
+                ok, reason = True, f"第{args.tier}区分より上位の待ちはない"
+    out = {"action": "tiercheck", "tier": args.tier, "qkey": args.qkey,
+           "allow": ok, "reason": reason}
+    log_gate(out)
+    print(json.dumps(out, ensure_ascii=False))
+    return 0 if ok else 3
+
+
+def cmd_enqueue(args):
+    ent = enqueue_wait(args.key, args.tier, deadline=args.deadline,
+                       ttl_min=args.ttl_min)
+    out = {"action": "enqueue", "queued": ent}
+    log_gate(out)
+    print(json.dumps(out, ensure_ascii=False))
+    return 0
+
+
+def cmd_dequeue(args):
+    out = {"action": "dequeue", "key": args.key, "dequeued": dequeue_wait(args.key)}
+    log_gate(out)
+    print(json.dumps(out, ensure_ascii=False))
+    return 0
+
+
+def cmd_queuestatus(args):
+    entries = prune_queue()
+    out = {"queue_counts": {str(k): v for k, v in queue_counts(entries).items()},
+           "queue": entries}
     print(json.dumps(out, ensure_ascii=False, indent=1))
     return 0
 
 
-def cmd_resumecheck(args):
-    """再開条件：level <= 1・load5 < 8・MemAvailable >= 15% が30分続くこと。"""
-    at = now_jst()
-    reasons = []
-    entries = []
-    try:
-        with open(CONGESTION_LOG, encoding="utf-8") as f:
-            for line in f:
-                try:
-                    rec = json.loads(line)
-                    ts = datetime.fromisoformat(rec["ts"])
-                except Exception:
-                    continue
-                if (at - ts).total_seconds() <= 1800:
-                    entries.append(rec)
-    except OSError:
-        entries = []
-    if len(entries) < 5:
-        reasons.append(f"直近30分の congestion 記録が {len(entries)} 件しかない（5件以上で30分の持続とみなす）")
-    else:
-        span = (at - datetime.fromisoformat(entries[0]["ts"])).total_seconds()
-        if span < 1500:
-            reasons.append(f"記録の覆う範囲が {span:.0f} 秒で、30分の持続を確認できない")
-        for rec in entries:
-            if int(rec.get("level") or 0) > 1:
-                reasons.append(f"{rec['ts']} の記録が level {rec.get('level')}（>1）")
-                break
-        for rec in entries:
-            l5 = (rec.get("signals") or {}).get("s0_load5")
-            if l5 is None:
-                reasons.append(f"{rec['ts']} の記録に load5 が無い（S0 導入前の記録）")
-                break
-            if l5 >= CORES * 2:
-                reasons.append(f"{rec['ts']} の load5 が {l5}（>={CORES * 2}、light の閾値）")
-                break
-        for rec in entries:
-            mp = (rec.get("signals") or {}).get("mem_available_pct")
-            if mp is None or mp < 15:
-                reasons.append(f"{rec['ts']} の MemAvailable が {mp}%（<15%）")
-                break
-    # 現在の実測も同じ条件で見る
+def cmd_status(args):
+    level, level_note = congestion_level()
+    slots = prune_slots()
+    entries = prune_queue()
+    hold_exists, hold_text, hold_at = read_hold()
+    hold_installed = hold_installed_at(hold_text, hold_at) if hold_exists else None
+    manual_until = (manual_hold_until(hold_text, hold_installed)
+                    if hold_exists else None)
+    out = {"level": level, "level_note": level_note,
+           "cap": CAPS.get(level) if level is not None else None,
+           "remote_cap": REMOTE_CAPS.get(level) if level is not None else None,
+           "surge_hold": hold_exists,
+           "manual_hold": bool(manual_until and manual_until > now_local()),
+           "manual_until": (manual_until.isoformat(timespec="seconds")
+                            if manual_until else None),
+           "stop_switch": os.path.exists(STOP_SWITCH),
+           "slots": slots,
+           "noncore_running": sum(1 for s in slots
+                                  if not s.get("core") and not s.get("governance")),
+           "queue_counts": {str(k): v for k, v in queue_counts(entries).items()},
+           "queue": entries}
+    print(json.dumps(out, ensure_ascii=False, indent=1))
+    return 0
+
+
+# ---------------------------------------------------------------- 再開判定
+
+def _current_load5():
     try:
         with open("/proc/loadavg") as f:
-            cur5 = float(f.read().split()[1])
+            return float(f.read().split()[1])
     except Exception:
-        cur5 = None
-    if cur5 is None or cur5 >= CORES * 2:
-        reasons.append(f"現在の load5 が {cur5}（>={CORES * 2} または不明）")
+        return None
+
+
+def _current_mem_pct():
     try:
         total = avail = None
         with open("/proc/meminfo") as f:
@@ -373,21 +906,222 @@ def cmd_resumecheck(args):
                     total = int(line.split()[1])
                 elif line.startswith("MemAvailable:"):
                     avail = int(line.split()[1])
-        cur_pct = avail * 100 // total if total and avail is not None else None
+        return avail * 100 // total if total and avail is not None else None
     except Exception:
-        cur_pct = None
-    if cur_pct is None or cur_pct < 15:
-        reasons.append(f"現在の MemAvailable が {cur_pct}%（<15%）")
-    if os.path.exists(SURGE_HOLD):
+        return None
+
+
+def _congestion_entries():
+    """congestion.log の全記録を時刻つきで返す（古い順）。"""
+    entries = []
+    try:
+        with open(CONGESTION_LOG, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    rec = json.loads(line)
+                    rec["_ts"] = _parse_ts(rec["ts"])
+                except Exception:
+                    continue
+                entries.append(rec)
+    except OSError:
+        pass
+    return entries
+
+
+def resume_check(ignore_hold=False, window_min=30):
+    """再開条件の判定（標本の扱いは冒頭のコメントが正本）。
+    返り値: (合格か, 理由のリスト, 追加情報)。"""
+    at = now_local()
+    reasons = []
+    mem_reasons = []
+    entries = _congestion_entries()
+    win = [r for r in entries if (at - r["_ts"]).total_seconds() <= window_min * 60]
+    if len(win) < 5:
+        reasons.append(f"直近{window_min}分の congestion 記録が {len(win)} 件しかない（5件以上で持続とみなす）")
+    else:
+        span = (at - win[0]["_ts"]).total_seconds()
+        if span < window_min * 60 * 0.8:
+            reasons.append(f"記録の覆う範囲が {span:.0f} 秒で、{window_min}分の持続を確認できない")
+        for rec in win:
+            if int(rec.get("level") or 0) > 1:
+                reasons.append(f"{rec['ts']} の記録が level {rec.get('level')}（>1）")
+                break
+    # load5 は直近15分の標本だけを見る（古い高値を引きずらない）
+    win15 = [r for r in entries if (at - r["_ts"]).total_seconds() <= 900]
+    for rec in win15:
+        l5 = (rec.get("signals") or {}).get("s0_load5")
+        if l5 is None:
+            reasons.append(f"{rec['ts']} の記録に load5 が無い（S0 導入前の記録）")
+            break
+        if l5 >= RESUME_LOAD5_MAX:
+            reasons.append(f"{rec['ts']} の load5 が {l5}（>={RESUME_LOAD5_MAX}、直近15分）")
+            break
+    cur5 = _current_load5()
+    if cur5 is None or cur5 >= RESUME_LOAD5_MAX:
+        reasons.append(f"現在の load5 が {cur5}（>={RESUME_LOAD5_MAX} または不明）")
+    # MemAvailable は現在値と直近3標本で見る
+    cur_pct = _current_mem_pct()
+    if cur_pct is None or cur_pct < RESUME_MEM_MIN_PCT:
+        mem_reasons.append(f"現在の MemAvailable が {cur_pct}%（<{RESUME_MEM_MIN_PCT}%）")
+    last3 = entries[-3:]
+    if len(last3) < 3:
+        mem_reasons.append(f"MemAvailable の標本が {len(last3)} 件しかない（直近3標本で判定）")
+    else:
+        if (at - last3[-1]["_ts"]).total_seconds() > 600:
+            mem_reasons.append("MemAvailable の直近の標本が10分より古い")
+        for rec in last3:
+            mp = (rec.get("signals") or {}).get("mem_available_pct")
+            if mp is None or mp < RESUME_MEM_MIN_PCT:
+                mem_reasons.append(f"{rec['ts']} の MemAvailable が {mp}%（<{RESUME_MEM_MIN_PCT}%、直近3標本）")
+                break
+    info = {"entries_in_window": len(win), "window_min": window_min,
+            "ignore_hold": ignore_hold}
+    if mem_reasons and not reasons:
+        # メモリだけが理由なら、level 0 の持続で救済する。ただし救済は
+        # 停止フラグの自動解除の判定（ignore_hold=True）の時だけ有効と
+        # する。従来形の resumecheck（キューの解禁判定を含む）には
+        # 効かせない（メモリの対処は別途行う前提の判断である）。
+        if not ignore_hold:
+            info["memory_only_fallback"] = False
+            info["memory_fallback_scope"] = ("救済は resumecheck "
+                                             "--ignore-hold（自動解除の"
+                                             "判定）でのみ有効")
+        else:
+            need = max(60, window_min)
+            win0 = [r for r in entries if (at - r["_ts"]).total_seconds() <= need * 60]
+            span0 = (at - win0[0]["_ts"]).total_seconds() if win0 else 0
+            if (len(win0) >= 5 and span0 >= need * 60 * 0.8
+                    and all(int(r.get("level") or 0) == 0 for r in win0)):
+                info["memory_only_fallback"] = True
+                info["memory_reasons_waived"] = mem_reasons
+                mem_reasons = []
+            else:
+                info["memory_only_fallback"] = False
+    reasons += mem_reasons
+    hold_exists, hold_text, hold_at = read_hold()
+    hold_installed = hold_installed_at(hold_text, hold_at) if hold_exists else None
+    manual_until = manual_hold_until(hold_text, hold_installed) if hold_exists else None
+    info["manual_hold"] = bool(manual_until and manual_until > at)
+    info["manual_until"] = (manual_until.isoformat(timespec="seconds")
+                            if manual_until else None)
+    if hold_exists and not ignore_hold:
         reasons.append("SURGE_HOLD が置かれている（解除が先）")
     if os.path.exists(STOP_SWITCH):
         reasons.append("停止スイッチ（GLOBAL_STOP）がある（再開してもゲートは拒否する）")
-    out = {"action": "resumecheck", "resume_ok": not reasons, "reasons": reasons,
-           "entries_in_window": len(entries),
+    return not reasons, reasons, info
+
+
+def cmd_resumecheck(args):
+    ok, reasons, info = resume_check(ignore_hold=args.ignore_hold,
+                                     window_min=args.window_min or 30)
+    out = {"action": "resumecheck", "resume_ok": ok, "reasons": reasons,
+           **info,
            "note": "再開しても同時2本まで、10分ごとの点検つき（SKILL.md の増強時の作法）"}
     log_gate(out)
     print(json.dumps(out, ensure_ascii=False, indent=1))
-    return 0 if not reasons else 3
+    return 0 if ok else 3
+
+
+# ------------------------------------------------------- 統治系の登録・解除
+
+def cmd_govern(args):
+    os.makedirs(GOV_DIR, exist_ok=True)
+    at = now_local()
+    ttl = args.ttl_min if args.ttl_min is not None else GOV_DEFAULT_TTL_MIN
+    ent = {"key": args.key,
+           "registered_at": at.isoformat(timespec="seconds"),
+           "expires_at": (at + timedelta(minutes=ttl)).isoformat(timespec="seconds")}
+    path = os.path.join(GOV_DIR, _gov_fname(args.key))
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(ent, f, ensure_ascii=False)
+    os.replace(tmp, path)
+    out = {"action": "govern", "registered": ent}
+    log_gate(out)
+    print(json.dumps(out, ensure_ascii=False))
+    return 0
+
+
+def cmd_ungovern(args):
+    path = os.path.join(GOV_DIR, _gov_fname(args.key))
+    existed = os.path.exists(path)
+    if existed:
+        try:
+            os.remove(path)
+        except OSError:
+            existed = False
+    out = {"action": "ungovern", "key": args.key, "removed": existed}
+    log_gate(out)
+    print(json.dumps(out, ensure_ascii=False))
+    return 0
+
+
+# ---------------------------------------------------------------- 自動解除
+
+def cmd_autolift(args):
+    """SURGE_HOLD の自動解除（見張りの各回から呼ばれる）。手動ホールド
+    は解除しない。通過したら改名して記録する。終了コードは解除の
+    有無によらず 0。"""
+    at = now_local()
+    hold_exists, hold_text, hold_at = read_hold()
+    out = {"action": "autolift", "lifted": False}
+    if not hold_exists:
+        out["reason"] = "SURGE_HOLD は無い"
+        print(json.dumps(out, ensure_ascii=False))
+        return 0
+    manual_until = manual_hold_until(
+        hold_text, hold_installed_at(hold_text, hold_at))
+    if manual_until is not None and manual_until > at:
+        out["reason"] = (f"手動ホールド（manual until "
+                         f"{manual_until.isoformat(timespec='seconds')}）のため解除しない")
+        out["manual_until"] = manual_until.isoformat(timespec="seconds")
+        log_gate(out)
+        print(json.dumps(out, ensure_ascii=False))
+        return 0
+    window_min, streak = required_window_min(hold_at)
+    out["required_window_min"] = window_min
+    out["reinstall_streak"] = streak
+    ok, reasons, info = resume_check(ignore_hold=True, window_min=window_min)
+    out["resume_ok"] = ok
+    out["reasons"] = reasons
+    out.update({k: v for k, v in info.items()
+                if k not in ("ignore_hold", "manual_hold", "manual_until")})
+    if not ok:
+        out["reason"] = "再開条件を満たさないため解除しない"
+        log_gate(out)
+        print(json.dumps(out, ensure_ascii=False))
+        return 0
+    dest = SURGE_HOLD + at.strftime(".lifted_%y%m%d_%H%M_auto")
+    if os.path.exists(dest):
+        dest = SURGE_HOLD + at.strftime(".lifted_%y%m%d_%H%M%S_auto")
+    try:
+        os.rename(SURGE_HOLD, dest)
+    except OSError as e:
+        out["reason"] = f"改名に失敗した: {e}"
+        log_gate(out)
+        print(json.dumps(out, ensure_ascii=False))
+        return 0
+    out["lifted"] = True
+    out["lifted_to"] = dest
+    with _hold_state_lock():
+        st = load_hold_state()
+        st["last_auto_lift_at"] = at.isoformat(timespec="seconds")
+        st["reinstall_streak"] = streak
+        save_hold_state(st)
+    log_gate(out)
+    try:
+        os.makedirs(os.path.dirname(EVENT_LOG), exist_ok=True)
+        with open(EVENT_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps(
+                {"ts": at.isoformat(timespec="seconds"),
+                 "event": "surge_hold_auto_lifted",
+                 "note": (f"SURGE_HOLD を自動解除した（resumecheck --ignore-hold 通過、"
+                          f"窓 {window_min} 分）。改名先: {os.path.basename(dest)}")},
+                ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+    print(json.dumps(out, ensure_ascii=False))
+    return 0
 
 
 def main():
@@ -397,15 +1131,46 @@ def main():
         p = sub.add_parser(name)
         p.add_argument("--key", required=True)
         p.add_argument("--core", action="store_true")
+        p.add_argument("--tier", type=int, choices=[1, 2, 3], default=None)
+        p.add_argument("--qkey", default=None)
+        p.add_argument("--load-class", choices=["remote", "local", "heavy"],
+                       default=None)
+        p.add_argument("--governance", action="store_true")
+        p.add_argument("--deadline", default=None)
         if name == "acquire":
             p.add_argument("--pid", type=int, default=None)
+            p.add_argument("--ttl-min", type=float, default=None)
     p = sub.add_parser("release")
     p.add_argument("--key", required=True)
+    p = sub.add_parser("tiercheck")
+    p.add_argument("--tier", type=int, choices=[1, 2, 3], required=True)
+    p.add_argument("--qkey", default=None)
+    p.add_argument("--deadline", default=None)
+    p = sub.add_parser("enqueue")
+    p.add_argument("--key", required=True)
+    p.add_argument("--tier", type=int, choices=[1, 2, 3], required=True)
+    p.add_argument("--deadline", default=None)
+    p.add_argument("--ttl-min", type=float, default=None)
+    p = sub.add_parser("dequeue")
+    p.add_argument("--key", required=True)
+    sub.add_parser("queuestatus")
     sub.add_parser("status")
-    sub.add_parser("resumecheck")
+    p = sub.add_parser("resumecheck")
+    p.add_argument("--ignore-hold", action="store_true")
+    p.add_argument("--window-min", type=int, default=None)
+    sub.add_parser("autolift")
+    p = sub.add_parser("govern")
+    p.add_argument("--key", required=True)
+    p.add_argument("--ttl-min", type=float, default=None)
+    p = sub.add_parser("ungovern")
+    p.add_argument("--key", required=True)
     args = ap.parse_args()
     return {"check": cmd_check, "acquire": cmd_acquire, "release": cmd_release,
-            "status": cmd_status, "resumecheck": cmd_resumecheck}[args.cmd](args)
+            "tiercheck": cmd_tiercheck, "enqueue": cmd_enqueue,
+            "dequeue": cmd_dequeue, "queuestatus": cmd_queuestatus,
+            "status": cmd_status, "resumecheck": cmd_resumecheck,
+            "autolift": cmd_autolift, "govern": cmd_govern,
+            "ungovern": cmd_ungovern}[args.cmd](args)
 
 
 if __name__ == "__main__":
