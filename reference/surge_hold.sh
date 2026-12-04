@@ -2,11 +2,21 @@
 # surge_hold.sh — 取り消しの即時化フラグ（SURGE_HOLD）の作成・解除（参照実装）。
 #
 # 使い方：
-#   surge_hold.sh on  "理由"   フラグを置く（非核の新規投入が全て止まる）
-#   surge_hold.sh off          フラグを消す（再開の可否はゲートの resumecheck で判定）
-#   surge_hold.sh status       有無と中身を表示
-# 形式： 1行目に置いた時刻、2行目以降に理由。効力はこのファイルが持ち、
-#   チャット等の送信は通知に回す（送信自体が混雑で届かないことがあるため）。
+#   surge_hold.sh on  "理由"                フラグを置く（自動解除の対象）
+#   surge_hold.sh on-manual "<ISO時刻>" "理由"
+#                                           手動ホールドとして置く。その時刻
+#                                           （設置から最長2時間で打ち切り）まで
+#                                           自動解除されず、非核は全て止まる
+#   surge_hold.sh off                       フラグを消す（手作業の解除）
+#   surge_hold.sh status                    有無と中身を表示
+# 形式： 1行目に置いた時刻、2行目以降に理由。手動ホールドは理由の中に
+#   「release: manual until <ISO時刻>」の行を含める（ゲートがこの印を
+#   読んで手動扱いにする）。効力はこのファイルが持ち、チャット等の
+#   送信は通知に回す（送信自体が混雑で届かないことがあるため）。
+# 解除の原則： 通常の（自動解除の対象の）フラグは、見張りが各回で
+#   ゲートの autolift を呼び、再開判定の通過で自動で解除する。off は
+#   手作業で即時に消したい場合の非常用であり、再開の可否はゲートの
+#   resumecheck で判定してから使うこと。
 # 置き場： 環境変数 GATE_SURGE_HOLD、無ければ CONGESTION_STATE_DIR、
 #   無ければこの台本のあるフォルダの congestion-state/SURGE_HOLD。
 set -eu
@@ -15,7 +25,12 @@ case "${1:-status}" in
   on)
     mkdir -p "$(dirname "$FLAG")"
     { date --iso-8601=seconds; printf '%s\n' "${2:-理由の記載なし}"; } > "$FLAG"
-    echo "SURGE_HOLD を置いた: $FLAG"
+    echo "SURGE_HOLD を置いた（自動解除の対象）: $FLAG"
+    ;;
+  on-manual)
+    mkdir -p "$(dirname "$FLAG")"
+    { date --iso-8601=seconds; printf 'release: manual until %s\n' "${2:?手動ホールドの終了時刻（ISO）が必要}"; printf '%s\n' "${3:-理由の記載なし}"; } > "$FLAG"
+    echo "SURGE_HOLD を手動ホールドとして置いた（最長2時間で打ち切り）: $FLAG"
     ;;
   off)
     rm -f "$FLAG"
@@ -25,6 +40,6 @@ case "${1:-status}" in
     if [ -f "$FLAG" ]; then echo "あり:"; cat "$FLAG"; else echo "なし"; fi
     ;;
   *)
-    echo "usage: $0 {on \"理由\"|off|status}" >&2; exit 2
+    echo "usage: $0 {on \"理由\"|on-manual \"<ISO時刻>\" \"理由\"|off|status}" >&2; exit 2
     ;;
 esac
