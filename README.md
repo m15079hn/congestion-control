@@ -16,7 +16,7 @@ This is not a design drawn up in the abstract. The pattern comes from an environ
 
 ## これは何か
 
-サブエージェント、定期ジョブ、常駐の見張りといった仕組みを重ねていくと、ボトルネックは仕事の量ではなく、同時に走る仕事の数になる。負荷の跳ね上がり、メモリの圧迫、データベース接続の枯渇が重なると、最後にはエージェント自身が応答を返せなくなる。本スキルは、そうした事故を起きてから対処するのではなく、混雑を早い段階で検知し、段階に応じて新しい仕事の投入を絞ることで、ホストとエージェントの応答を守るための運用の型である。
+サブエージェント、定期ジョブ、常駐の見張りといった仕組みを重ねていくと、ボトルネックは仕事の量ではなく、同時に走る仕事の数になる。負荷の跳ね上がり、メモリの圧迫、データベース接続の枯渇が重なると、最後はエージェント自身が応答を返せなくなる。本スキルは、そうした事故を起こしてから対処するのではなく、混雑を早い段階で検知し、段階に応じて新しい仕事の投入を絞ることで、ホストとエージェントの応答を守るための運用の型である。
 
 机上の設計ではない。実際にこの型で運用している環境から取り出したものであり、きっかけになった事故は下記のバックテストで再生し、検知がどの時点で働いたかまで検証してある。
 
@@ -28,7 +28,7 @@ The system has three parts.
 
 **2. Staged levels (0–3).** There are four levels: 0 is normal, 1 is light congestion, 2 is strong congestion, and 3 is escalation, the level at which the operator has to step in. Every worker treats this level as the single source of truth. No worker decides on its own that things are "probably still fine" and keeps dispatching.
 
-**3. The concurrency gate (level-linked caps).** Whoever is about to start heavy parallel work checks with the gate first. As the level rises, the cap for non-core work shrinks, and at level 2 no new non-core work is admitted at all. Core work — recurring work that would cause real harm if stopped — is admitted only if it matches a pre-declared core list, never on the worker's own say-so. The gate never kills work that is already running; it only stops work before it starts.
+**3. The concurrency gate (level-linked caps).** Whoever is about to start heavy parallel work checks with the gate first. As the level rises, the cap for non-core work shrinks, and at level 2 no new non-core work is admitted at all. Core work — recurring work that would cause real harm if stopped — is admitted only if it matches a pre-declared core list, never on the worker's own say-so. The gate records its decisions in the log, and when it denies or defers work it says which job, which level, and which alternative to use.
 
 ## 仕組み
 
@@ -36,27 +36,27 @@ The system has three parts.
 
 **1. 見張り（信号収集と段階判定）**
 
-ホストの信号を一定周期（参照実装では約3分）で集め、混雑の段階を判定して、短い状況報告（ブリーフ）に書き出す。集める信号は、負荷（load）、メモリの空き、常駐ブラウザ等の大きな常駐プロセスのメモリ、フックやジョブの失敗率、データベース枯渇のマーカー、復旧動作の回数などである。段階は単一の信号では決めず、複数の信号の組み合わせと、その持続で判定する。
+ホストの信号を一定周期（参照実装では約3分）で集め、混雑の段階を判定して、短い状況報告（ブリーフ）に書き出す。集める信号は、負荷（load）、メモリの空き、常駐ブラウザ等の大きな常駐プロセスのメモリ、フックとジョブの失敗率、データベース枯渇の兆候、復旧動作の回数である。どの信号一つで決めるのではなく、複数の信号の組み合わせと、その持続で判定する。
 
 **2. 段階（レベル0〜3）**
 
-段階は4段階ある。レベル0は正常、レベル1は軽い混雑、レベル2は強い混雑、レベル3はエスカレーション（運用者の対応が要る水準）である。全てのワーカーは、この段階を唯一の基準として読む。誰かが独自に「まだ大丈夫」と判断して投入を続けることはしない。
+段階は4段階ある。レベル0は正常、レベル1は軽い混雑、レベル2は強い混雑、レベル3はエスカレーション（運用者の対応が要る水準）である。全てのワーカーは、この段階を唯一の基準として読む。誰かが独自に「まだ大丈夫そう」と判断して投入を続けることはない。
 
 **3. 同時実行ゲート（段階連動の上限）**
 
-重い並行作業を始める前に、投入側がゲートへ問い合わせる。段階が上がるほど、中核でない作業（non-core）の上限は絞られ、レベル2では新しい投入は一切認められない。中核の作業（core。止めると実害が出る定常業務）は、作業側の自己申告では通さず、あらかじめ定めた中核リストに載っているものだけを通す。ゲートは実行中の作業を強制終了しない。あくまで「始める前に止める」ための部品である。
+重い並行作業を始める前に、投入側がゲートへ問い合わせる。段階が上がるほど、中核でない作業（non-core）の上限は絞られ、レベル2では新しい投入は一切認められない。中核の作業（core。止めると実害が出る定期作業）は、事前に決めた中核リストに合致するものだけを通し、ワーカーの自己判断では通さない。ゲートは判断をログに残し、拒否・保留したときは、どのジョブを、どの段階で、どの代替で、まで書き残す。
 
 ## The operating pattern
 
 - **Surge instructions stay inside the caps.** Even when told to "use everything", the caps themselves do not move. Utilization is maximized inside the caps, scale-up happens in stages with a check at each stage, and every instruction handed to workers states the caps and the checkpoints.
-- **Cancellation works through a local stop flag, not through chat.** When the host is congested, a chat message telling workers to stop may itself not arrive, or not be processed. Cancellation is therefore a local flag file that workers check on their own cycle — it takes effect whether or not any message gets through.
+- **Cancellation works through a local stop flag, not through chat.** When the host is congested, a chat message telling workers to stop may itself not arrive, or not be processed. Cancellation is therefore a local stop flag file that workers check on their own cycle — it takes effect whether or not any message gets through.
 - **Recovery and restart are gated, too.** A falling level does not trigger an all-at-once restart. Once stability has held for a while, work resumes in stages within the caps, and temporarily stopped jobs are re-enabled only as part of the recovery-time audit.
 
 ## 運用の型
 
-- **増強指示でも上限の内側で回す。** 「枠を使い切れ」という指示があっても、上限そのものは上げない。上限の内側で稼働率を最大にし、増強は段階的に上げて各段で点検する。ワーカーへ渡す指示には、上限と点検点を必ず書く。
-- **取り消しはローカルの停止フラグで先に効かせる。** チャットのメッセージで止めに行くと、混雑時にはそのメッセージ自体が届かない・処理されないことがある。停止は、ワーカーが周期的に見るローカルファイルのフラグで効かせる。
-- **復旧と再開にも条件がある。** 段階が下がったことだけで一斉に再開せず、一定時間の安定を確認してから、上限の範囲で段階的に戻す。一時停止したジョブの再有効化は、復旧時の点検の中で行う。
+- **増強指示でも上限の内側で回す。**「枠を使い切れ」という指示があっても、上限そのものは上げない。上限の内側で稼働率を最大にし、増強は段階的に上げて各段で点検する。ワーカーへ渡す指示には、上限と点検点を必ず書く。
+- **取り消しはローカルの停止フラグで先に効かせる。**チャットのメッセージで止めに行くと、混雑時にはそのメッセージ自体が届かない・処理されないことがある。停止は、ワーカーが周期的に見るローカルファイルのフラグで効かせる。
+- **復旧と再開にも条件がある。**段階が下がったことだけで一斉に再開せず、一定時間の安定を確認してから、上限の範囲で段階的に戻す。一時停止したジョブの再有効化は、復旧時の点検の中で行う。
 
 ## Backtest: results and limits
 
@@ -70,7 +70,36 @@ Its limits: what was measured is the lead time of detection. Whether the gate wo
 
 限界も明記する。測れたのは検知のリードタイムまでであり、ゲートがあれば事故を防げたかどうかは測れていない。閾値は当方環境の実測で較正したもので、他の環境では平常日の分布から置き直す前提である。導入は、まず影運用（見張りだけを回してブリーフを読み続ける段階）から始めることを勧める。詳細と測れなかった範囲は BACKTEST.md にある。
 
+---
+
+## Field report: one day of live operation, and a request to agent platforms
+
+The backtest above replays the day this pattern was born. This section reports a later day of live operation — 2026-12-04, with the pattern and the countermeasures below already in place — and states what we are asking of the agent platforms themselves.
+
+**How the overflow happens.** This environment runs more than a hundred scheduled agent jobs, hooks that wake an agent when something arrives, jobs that spawn batches of subagents inside themselves, local heavy processing (speech synthesis, bulk server fetches, full backups), and one resident browser shared by many jobs. Each piece is modest on its own. The failure mode is coincidence and feedback: several heavy jobs start in the same minute; everything slows down; slower jobs overlap more; short-cycle watch jobs that normally finish in tens of seconds start taking minutes and pile onto themselves; the scheduler's queue stalls and then releases its backlog in a single burst. At the end of that chain, the platform's own response generation fails or stalls — on the morning below, the operator's messages went unanswered, or were answered minutes late, while the congestion level was still only 1.
+
+**That day's episodes.** The morning peak reached level 3 at 06:40: four heavy agent jobs (a morning delivery job that ran 1,469 seconds, a speech-synthesis job that ran 1,176 seconds, a continuous production job whose start had itself been delayed about 40 minutes by queue backlog, and a watch job that ran 600 seconds) overlapped between 06:18 and 06:44, on top of a two-minute-cycle watch whose runs had swollen from 30–60 seconds to several minutes. Four further alert episodes followed the same day. At 08:59, seven jobs had started in the same second (08:47:01) and several then failed, one after 471 seconds. At 09:19, ordinary patrol and watch jobs were taking up to 820 seconds a run. At 16:52, six jobs started simultaneously at 16:50:45 and a watch job failed after 709 seconds; the automatic stop flag engaged at 16:52:56. At 17:46, after a scheduler stall of about four and a half minutes in which no job started at all, eleven jobs were released at the same second (17:52:34) and six of them failed; the level reached 3 at 17:59:19 (load1 26.99, load5 21.01) with one new OOM kill, the platform's own daemon restarted at 17:58 in the middle of the window, and the resident browser stood at about 5.5 GB of RSS across 29 processes, with more than six duplicate compose tabs among its 78 targets. Available memory had been thin all day (10–21% overnight), which is part of the pattern: overflow rarely starts from a healthy baseline.
+
+**What our setup now does, beyond the basic pattern above.** Heavy jobs carry a start check in their own definitions — a heavy job starts only at level 0 with load headroom, and job start times have been spread so that heavy jobs no longer share a minute. When level 2 persists for two samples, the stop flag is set automatically rather than by a human noticing. A once-a-day deliverable that is deferred is not silently dropped: it retries on a short cycle until its deadline. Resumption is priority-tiered — work the operator requested comes first, deadline deliverables second, background production last — with a managed queue, and queued dispatches to the planning agent are drained in the same tier order. Every alert opens an episode record under an episode ID, with a first report when it opens and a resolution report when it clears; and from 2026-12-04, a load-breakdown snapshot is captured at episode time — which jobs and subagents were running and who owned them, what the gate denied or held, the top processes, and the resident browser's memory and tab state. The snapshot exists because of a gap found that day: for the first three episodes, the per-process breakdown could no longer be reconstructed afterwards, because nobody had captured it while it was happening.
+
+**Why this should be built into the platform.** Everything above is user-built scaffolding around signals the platform already has. The routes that actually produce the load — scheduler-launched agent jobs, subagents spawned inside jobs, hook wakes, the shared resident browser, the platform daemon itself — are created by the platform, and from user space they are only partly visible and barely controllable. A user-side gate can only police the dispatch points the user happens to own: during the 06:40 peak, this gate recorded three non-core admissions, all at level 0, and zero denials in the window, because none of the load that mattered passed through it. And the harm that matters most — the assistant's own response generation being cut mid-reply — happens inside the platform, where no user-side tool can protect it. Detection signals, admission control over every launch route, and a protected lane for the operator's own conversation belong where the work is launched. Until they are built in, every operator of a parallel workload re-implements the same scaffolding, with the same blind spots, and the same failure reaching the user anyway. This repository is our implementation, published so that the pattern — and the request — can be read in full.
+
+## 実地報告：運用の1日と、基盤側への要請
+
+上のバックテストは、本スキルが生まれた事故当日の再生である。本節は、その型と下記の対策が既に稼働していた後の運用の1日（2026-12-04）の報告と、エージェント基盤そのものへの要請である。
+
+**溢れが起きる仕組み。** 当方の環境では、100件を超える定期のエージェントジョブ、何か届くとエージェントを起こすフック、ジョブの中でサブエージェントのバッチを投入するジョブ、ローカルの重い処理（音声合成、サーバからの一括取得、全体バックアップ）、そして多数のジョブが共有する常駐ブラウザが同時に走っている。個々は軽い。壊れ方は偶然の重なりと自己増幅である。重いジョブが同じ分に複数始まり、全てが遅くなり、遅いほど重なりが増え、通常は数十秒で終わる短周期の見張りまで数分かかるようになって自分自身に積み重なり、スケジューラのキューは滞留した末に滞留分を一気に放出する。その連鎖の末端で、基盤側の応答生成そのものが失敗・停滞する。下記の朝には、混雑レベルがまだ1の段階で、本人の発言に応答が付かない、あるいは数分遅れて付く事態が起きていた。
+
+**その日のエピソード。** 朝のピークは06:40にレベル3へ達した。06:18〜06:44に重いエージェントジョブ4本（所要1,469秒の朝の届けジョブ、所要1,176秒の音声合成ジョブ、開始自体がキューの滞留で約40分遅れていた継続生産ジョブ、所要600秒の見張りジョブ）が重なり、その下では2分周期の見張りの所要が30〜60秒から数分へ膨らんでいた。同日さらに4件の発報エピソードが続いた。08:59の件では、08:47:01に7ジョブが同じ秒に開始し、その後複数が失敗した（うち1件は471秒の末の失敗）。09:19の件では、通常の巡回・見張りジョブの所要が1回820秒に達していた。16:52の件では、16:50:45に6ジョブが同時開始し、見張りジョブが709秒の末に失敗し、16:52:56に停止フラグが自動設置された。17:46の件では、ジョブ開始が約4分半途絶えるスケジューラ側の滞留の後、17:52:34に11ジョブが同じ秒に放出されて6件が失敗し、17:59:19にレベル3（load1 26.99、load5 21.01、新規のOOM kill 1件）に達し、窓の最中の17:58には基盤側のデーモン自体が再起動し、常駐ブラウザは29プロセスでRSS約5.5GB、ターゲット78件の中に同一の作成画面タブが6件以上あった。空きメモリは深夜から10〜21%と薄いままであり、溢れが健全な余裕から始まることは稀であるという構図の一部である。
+
+**当方の仕組みが追加で行っていること。** 重いジョブは、その定義自体に開始時チェックを持ち、レベル0かつ負荷に余裕がある時だけ開始する。重いジョブ同士が同じ分を共有しないよう開始時刻も分散した。レベル2が2標本続いたら、人の気づきを待たず停止フラグを自動で立てる。1日1回の納品物は、見送りで黙って落とさず、締めまで短い周期で再試行する。再開には優先順位の区分があり、本人が随時依頼した仕事を第1、期限のある納品物を第2、裏で回る継続生産を第3とし、待ち列で管理する。参謀役のエージェントへの滞留した委嘱も同じ区分順で流す。発報のたびにエピソードIDつきの記録を開き、発生時の第一報と解消時の解消報を残す。さらに2026-12-04からは、発生時点の負荷内訳のスナップショット（実行中だったジョブとサブエージェントとその所属、ゲートの拒否・保留、プロセス上位、常駐ブラウザのメモリとタブ構成）を発報と同時に採取して蓄積する。このスナップショットは、同日に判明した穴への対処である。第1〜3エピソードについては、プロセス別の内訳は事後に復元できなかった。発生時に採取していなかったからである。
+
+**なぜ本体に標準で備えるべきか。** 上記の全ては、基盤側が既に持っている信号の周りに利用者が自作した足場である。実際の負荷を生む経路（スケジューラが起動するエージェントジョブ、ジョブ内でのサブエージェント投入、フックの起床、共有の常駐ブラウザ、基盤側のデーモン自体）は基盤側が生むものであり、利用者側からは一部しか見えず、ほとんど制御できない。利用者側のゲートが守れるのは、たまたま利用者の管理下にある投入口だけである。06:40のピークでは、当方のゲートが記録した非核の通過は3件全てレベル0の時であり、窓内の拒否は0件だった。問題の負荷はゲートを通らなかったからである。そして最も防ぎたい害、すなわちアシスタント自身の応答生成が途中で切れることは、基盤の内側で起き、利用者側の道具では守れない。検知の信号、あらゆる起動経路に対する受付制御、そして運用者自身の対話を守る優先のレーンは、仕事が起動される場所に備わるべきである。それが標準で備わるまでは、並行稼働の運用者は皆、同じ足場を同じ盲点つきで作り直し、同じ失敗が最終的に利用者へ届く。本リポジトリは、その型と要請の全文が読めるよう、当方の実装を公開したものである。
+
+---
+
 ## Contents
+
 
 - [SKILL.md](SKILL.md) — the full skill document: design, signals and level judgment, threshold calibration, gate usage and exit codes, rollout procedure, environment variables, operating notes.
 - [reference/](reference/) — the reference implementation: `congestion_watch.py` (watcher and brief writer), `concurrency_gate.py` (the gate), plus the marker/stop-flag helpers and example brief/log formats.
@@ -108,4 +137,4 @@ This is for environments that run multiple agents and jobs in parallel on a sing
 
 ## 向いている環境・向いていない環境
 
-向いているのは、1台のホストの上で複数のエージェントやジョブを常時並行稼働させており、混雑でエージェント自身の応答が落ちる経験がある環境である。逆に、単発の対話だけを使う環境では、本スキルの部品は過剰であり、見張りとブリーフの考え方だけを参考にする程度で十分である。
+向いているのは、1台のホストの上で複数のエージェントやジョブを常時並行稼働させており、混雑でエージェント自身の応答が落ちる経験がある環境である。逆に、単発の対話だけを使う環境では、本スキルの部品は過剰であり、見張りとブリーフの考え方だけを参考にする程度で十分である.
