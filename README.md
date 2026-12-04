@@ -16,7 +16,7 @@ This is not a design drawn up in the abstract. The pattern comes from an environ
 
 ## これは何か
 
-サブエージェント、定期ジョブ、常駐の見張りといった仕組みを重ねていくと、ボトルネックは仕事の量ではなく、同時に走る仕事の数になる。負荷の跳ね上がり、メモリの圧迫、データベース接続の枯渇が重なると、最後はエージェント自身が応答を返せなくなる。本スキルは、そうした事故を起こしてから対処するのではなく、混雑を早い段階で検知し、段階に応じて新しい仕事の投入を絞ることで、ホストとエージェントの応答を守るための運用の型である。
+サブエージェント、定期ジョブ、常駐の見張りといった仕組みを重ねていくと、ボトルネックは仕事の量ではなく、同時に走る仕事の数になる。負荷の跳ね上がり、メモリの圧迫、データベース接続の枯渇が重なると、最後にはエージェント自身が応答を返せなくなる。本スキルは、そうした事故を起きてから対処するのではなく、混雑を早い段階で検知し、段階に応じて新しい仕事の投入を絞ることで、ホストとエージェントの応答を守るための運用の型である。
 
 机上の設計ではない。実際にこの型で運用している環境から取り出したものであり、きっかけになった事故は下記のバックテストで再生し、検知がどの時点で働いたかまで検証してある。
 
@@ -28,7 +28,9 @@ The system has three parts.
 
 **2. Staged levels (0–3).** There are four levels: 0 is normal, 1 is light congestion, 2 is strong congestion, and 3 is escalation, the level at which the operator has to step in. Every worker treats this level as the single source of truth. No worker decides on its own that things are "probably still fine" and keeps dispatching.
 
-**3. The concurrency gate (level-linked caps).** Whoever is about to start heavy parallel work checks with the gate first. As the level rises, the cap for non-core work shrinks, and at level 2 no new non-core work is admitted at all. Core work — recurring work that would cause real harm if stopped — is admitted only if it matches a pre-declared core list, never on the worker's own say-so. The gate records its decisions in the log, and when it denies or defers work it says which job, which level, and which alternative to use.
+**3. The concurrency gate (level-linked caps).** Whoever is about to start heavy parallel work checks with the gate first. As the level rises, the cap for non-core work shrinks, and at level 2 no new non-core work is admitted at all. Core work — recurring work that would cause real harm if stopped — is admitted only if it matches a pre-declared core list, never on the worker's own say-so. The gate never kills work that is already running; it only stops work before it starts.
+
+Work carries two more classifications. A **load class** separates jobs whose compute runs off-box (only a connection is held locally) from local and heavy jobs, with its own cap table. A **priority tier** (user-requested work, then deadline-bound deliverables, then background production) orders the queue: while higher-tier work waits, lower tiers do not start, and this ordering also applies while the stop flag is in place — the flag additionally stops only the lowest tier and heavy work, while the level caps always apply. Governance work (incident response, whole-system recovery) passes only when it was **registered in advance by the operator**; a marker string inside a task file never admits anything by itself.
 
 ## 仕組み
 
@@ -36,27 +38,29 @@ The system has three parts.
 
 **1. 見張り（信号収集と段階判定）**
 
-ホストの信号を一定周期（参照実装では約3分）で集め、混雑の段階を判定して、短い状況報告（ブリーフ）に書き出す。集める信号は、負荷（load）、メモリの空き、常駐ブラウザ等の大きな常駐プロセスのメモリ、フックとジョブの失敗率、データベース枯渇の兆候、復旧動作の回数である。どの信号一つで決めるのではなく、複数の信号の組み合わせと、その持続で判定する。
+ホストの信号を一定周期（参照実装では約3分）で集め、混雑の段階を判定して、短い状況報告（ブリーフ）に書き出す。集める信号は、負荷（load）、メモリの空き、常駐ブラウザ等の大きな常駐プロセスのメモリ、フックやジョブの失敗率、データベース枯渇のマーカー、復旧動作の回数などである。段階は単一の信号では決めず、複数の信号の組み合わせと、その持続で判定する。
 
 **2. 段階（レベル0〜3）**
 
-段階は4段階ある。レベル0は正常、レベル1は軽い混雑、レベル2は強い混雑、レベル3はエスカレーション（運用者の対応が要る水準）である。全てのワーカーは、この段階を唯一の基準として読む。誰かが独自に「まだ大丈夫そう」と判断して投入を続けることはない。
+段階は4段階ある。レベル0は正常、レベル1は軽い混雑、レベル2は強い混雑、レベル3はエスカレーション（運用者の対応が要る水準）である。全てのワーカーは、この段階を唯一の基準として読む。誰かが独自に「まだ大丈夫」と判断して投入を続けることはしない。
 
 **3. 同時実行ゲート（段階連動の上限）**
 
-重い並行作業を始める前に、投入側がゲートへ問い合わせる。段階が上がるほど、中核でない作業（non-core）の上限は絞られ、レベル2では新しい投入は一切認められない。中核の作業（core。止めると実害が出る定期作業）は、事前に決めた中核リストに合致するものだけを通し、ワーカーの自己判断では通さない。ゲートは判断をログに残し、拒否・保留したときは、どのジョブを、どの段階で、どの代替で、まで書き残す。
+重い並行作業を始める前に、投入側がゲートへ問い合わせる。段階が上がるほど、中核でない作業（non-core）の上限は絞られ、レベル2では新しい投入は一切認められない。中核の作業（core。止めると実害が出る定常業務）は、作業側の自己申告では通さず、あらかじめ定めた中核リストに載っているものだけを通す。ゲートは実行中の作業を強制終了しない。あくまで「始める前に止める」ための部品である。
+
+作業には、もう2つの区分がある。**負荷の区分**は、計算が箱の外で走る委嘱（箱の側は接続1本だけ）を local・heavy と分け、別の上限表に従わせる。**優先順位の区分**（利用者の随時依頼→期限のある納品物→裏の継続生産）は待ち列の順序を定め、上位の待ちがある間は下位を開始しない。この通し分けは停止フラグの保持中も同じに効く（フラグで追加に止まるのは最下位の区分と heavy だけで、段階の上限は常に効く）。統治系の仕事（事故対応・全体の立て直し）は、運用者が事前に登録したものだけが通り、タスクファイルの中の文字列の印だけで通ることはない。
 
 ## The operating pattern
 
 - **Surge instructions stay inside the caps.** Even when told to "use everything", the caps themselves do not move. Utilization is maximized inside the caps, scale-up happens in stages with a check at each stage, and every instruction handed to workers states the caps and the checkpoints.
-- **Cancellation works through a local stop flag, not through chat.** When the host is congested, a chat message telling workers to stop may itself not arrive, or not be processed. Cancellation is therefore a local stop flag file that workers check on their own cycle — it takes effect whether or not any message gets through.
+- **Cancellation works through a local stop flag, not through chat.** When the host is congested, a chat message telling workers to stop may itself not arrive, or not be processed. Cancellation is therefore a local flag file that workers check on their own cycle — it takes effect whether or not any message gets through. The flag is also lifted automatically: on each watcher cycle, once the measured recovery conditions hold (judged without counting the flag itself), the flag is renamed and the lift is recorded, instead of waiting for a human to delete it. A hold a human placed explicitly, marked with an expiry, is exempt from auto-lift and is capped at two hours.
 - **Recovery and restart are gated, too.** A falling level does not trigger an all-at-once restart. Once stability has held for a while, work resumes in stages within the caps, and temporarily stopped jobs are re-enabled only as part of the recovery-time audit.
 
 ## 運用の型
 
-- **増強指示でも上限の内側で回す。**「枠を使い切れ」という指示があっても、上限そのものは上げない。上限の内側で稼働率を最大にし、増強は段階的に上げて各段で点検する。ワーカーへ渡す指示には、上限と点検点を必ず書く。
-- **取り消しはローカルの停止フラグで先に効かせる。**チャットのメッセージで止めに行くと、混雑時にはそのメッセージ自体が届かない・処理されないことがある。停止は、ワーカーが周期的に見るローカルファイルのフラグで効かせる。
-- **復旧と再開にも条件がある。**段階が下がったことだけで一斉に再開せず、一定時間の安定を確認してから、上限の範囲で段階的に戻す。一時停止したジョブの再有効化は、復旧時の点検の中で行う。
+- **増強指示でも上限の内側で回す。** 「枠を使い切れ」という指示があっても、上限そのものは上げない。上限の内側で稼働率を最大にし、増強は段階的に上げて各段で点検する。ワーカーへ渡す指示には、上限と点検点を必ず書く。
+- **取り消しはローカルの停止フラグで先に効かせる。** チャットのメッセージで止めに行くと、混雑時にはそのメッセージ自体が届かない・処理されないことがある。停止は、ワーカーが周期的に見るローカルファイルのフラグで効かせる。解除も仕組みに含める：見張りの各回で、回復の実測条件（フラグ自体を理由に数えない判定）がそろえば、フラグは改名されて記録が残る形で自動で解除される。人が明示して置いたホールド（終了時刻の印つき）は自動解除の対象外とし、最長2時間で打ち切る。
+- **復旧と再開にも条件がある。** 段階が下がったことだけで一斉に再開せず、一定時間の安定を確認してから、上限の範囲で段階的に戻す。一時停止したジョブの再有効化は、復旧時の点検の中で行う。
 
 ## Backtest: results and limits
 
@@ -69,8 +73,6 @@ Its limits: what was measured is the lead time of detection. Whether the gate wo
 事故当日の実ログ（3分ごとの負荷実測）を判定器に再生した結果、平常区間は終始レベル0であり、負荷の跳ね上がりの後にレベル1（上限4→2）、続いてレベル2（新しい投入の全停止）へ移った。エージェントの応答生成の失敗が表面化した時刻と比べると、レベル1では65分、レベル2では56分早く検知できた。平常日では、サンプリングした時点でも30分刻みの連続再生でも、全てレベル0と判定され、レベル2以上の誤判定はなかった。
 
 限界も明記する。測れたのは検知のリードタイムまでであり、ゲートがあれば事故を防げたかどうかは測れていない。閾値は当方環境の実測で較正したもので、他の環境では平常日の分布から置き直す前提である。導入は、まず影運用（見張りだけを回してブリーフを読み続ける段階）から始めることを勧める。詳細と測れなかった範囲は BACKTEST.md にある。
-
----
 
 ## Field report: one day of live operation, and a request to agent platforms
 
@@ -96,10 +98,7 @@ The backtest above replays the day this pattern was born. This section reports a
 
 **なぜ本体に標準で備えるべきか。** 上記の全ては、基盤側が既に持っている信号の周りに利用者が自作した足場である。実際の負荷を生む経路（スケジューラが起動するエージェントジョブ、ジョブ内でのサブエージェント投入、フックの起床、共有の常駐ブラウザ、基盤側のデーモン自体）は基盤側が生むものであり、利用者側からは一部しか見えず、ほとんど制御できない。利用者側のゲートが守れるのは、たまたま利用者の管理下にある投入口だけである。06:40のピークでは、当方のゲートが記録した非核の通過は3件全てレベル0の時であり、窓内の拒否は0件だった。問題の負荷はゲートを通らなかったからである。そして最も防ぎたい害、すなわちアシスタント自身の応答生成が途中で切れることは、基盤の内側で起き、利用者側の道具では守れない。検知の信号、あらゆる起動経路に対する受付制御、そして運用者自身の対話を守る優先のレーンは、仕事が起動される場所に備わるべきである。それが標準で備わるまでは、並行稼働の運用者は皆、同じ足場を同じ盲点つきで作り直し、同じ失敗が最終的に利用者へ届く。本リポジトリは、その型と要請の全文が読めるよう、当方の実装を公開したものである。
 
----
-
 ## Contents
-
 
 - [SKILL.md](SKILL.md) — the full skill document: design, signals and level judgment, threshold calibration, gate usage and exit codes, rollout procedure, environment variables, operating notes.
 - [reference/](reference/) — the reference implementation: `congestion_watch.py` (watcher and brief writer), `concurrency_gate.py` (the gate), plus the marker/stop-flag helpers and example brief/log formats.
@@ -137,4 +136,4 @@ This is for environments that run multiple agents and jobs in parallel on a sing
 
 ## 向いている環境・向いていない環境
 
-向いているのは、1台のホストの上で複数のエージェントやジョブを常時並行稼働させており、混雑でエージェント自身の応答が落ちる経験がある環境である。逆に、単発の対話だけを使う環境では、本スキルの部品は過剰であり、見張りとブリーフの考え方だけを参考にする程度で十分である.
+向いているのは、1台のホストの上で複数のエージェントやジョブを常時並行稼働させており、混雑でエージェント自身の応答が落ちる経験がある環境である。逆に、単発の対話だけを使う環境では、本スキルの部品は過剰であり、見張りとブリーフの考え方だけを参考にする程度で十分である。
