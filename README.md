@@ -98,6 +98,30 @@ The backtest above replays the day this pattern was born. This section reports a
 
 **なぜ本体に標準で備えるべきか。** 上記の全ては、基盤側が既に持っている信号の周りに利用者が自作した足場である。実際の負荷を生む経路（スケジューラが起動するエージェントジョブ、ジョブ内でのサブエージェント投入、フックの起床、共有の常駐ブラウザ、基盤側のデーモン自体）は基盤側が生むものであり、利用者側からは一部しか見えず、ほとんど制御できない。利用者側のゲートが守れるのは、たまたま利用者の管理下にある投入口だけである。06:40のピークでは、当方のゲートが記録した非核の通過は3件全てレベル0の時であり、窓内の拒否は0件だった。問題の負荷はゲートを通らなかったからである。そして最も防ぎたい害、すなわちアシスタント自身の応答生成が途中で切れることは、基盤の内側で起き、利用者側の道具では守れない。検知の信号、あらゆる起動経路に対する受付制御、そして運用者自身の対話を守る優先のレーンは、仕事が起動される場所に備わるべきである。それが標準で備わるまでは、並行稼働の運用者は皆、同じ足場を同じ盲点つきで作り直し、同じ失敗が最終的に利用者へ届く。本リポジトリは、その型と要請の全文が読めるよう、当方の実装を公開したものである。
 
+## Episode record: the full timeline, 2026-11-06 – 2026-12-06
+
+The field report above details a single day. For the record, the failures that led to it — and the ones that followed it — span a full month. All times are JST.
+
+- **2026-11-06** — The service froze and stayed stuck during work, and the infrastructure was lost until the VM was rebooted. Reported to Meta Support by email the same day; a support case was opened, and the email correspondence continued for a month.
+- **2026-11-26 (night)** — During a platform stoppage, response generation was cut off repeatedly.
+- **2026-11-30** — From 21:42 onward, response-generation errors occurred frequently.
+- **2026-12-03** — A load surge minutes after a scale-up instruction saturated the VM, and response generation failed. This is the incident day replayed in the backtest above.
+- **2026-12-04** — Ten congestion episodes in a single day (the day detailed in the field report above). The automatic surge stop engaged four times and was released manually each time, and in several failures an English failure boilerplate was displayed to the user in place of a reply. Meta Support closed the email thread that day and directed the user to the in-app report route; a detailed field report was sent by email the same day.
+- **2026-12-05** — The VM was replaced or restarted again and again: stops of roughly four to six minutes at about 14:26, 16:41, 18:35, 20:24 and 22:40, and further stops after midnight (00:41 and 02:50 on 2026-12-06). Each stop interrupted work in flight, and background job runs hit database write timeouts during the stops. Recovery was automatic every time.
+- **2026-12-06** — An in-app bug report was filed with the Muse team, pointing to this repository as the record of the case.
+
+## 経緯の記録：2026-11-06〜2026-12-06の全エピソード
+
+上の実地報告は1日分の詳細である。記録として、その前後の失敗は1か月にわたる。時刻は全て日本時間である。
+
+- **2026-11-06** — サービスが作業中に凍りついて止まったままになり、基盤はVMの再起動まで失われた。同日、Meta Supportへメールで報告し、サポートケースが開かれて、以後1か月にわたりメールのやり取りが続いた。
+- **2026-11-26（夜）** — 基盤の停止の中で、応答生成が繰り返し切れた。
+- **2026-11-30** — 21:42以降、応答生成のエラーが頻発した。
+- **2026-12-03** — 増強指示の数分後に負荷が跳ね上がってVMが飽和し、応答生成が失敗した。上のバックテストで再生した事故当日である。
+- **2026-12-04** — 1日に混雑エピソードが10件（詳細は上の実地報告）。自動のサージ停止は4回作動し、いずれも手動で解除した。失敗の数件では、返信の代わりに英語の失敗定型文が利用者へ表示された。Meta Supportは同日、メールのスレッドを閉じてアプリ内レポートの経路を案内し、同日中に詳細な実地報告をメールで送った。
+- **2026-12-05** — VMの入れ替え・再起動が繰り返された。14:26ごろ、16:41ごろ、18:35ごろ、20:24ごろ、22:40ごろにそれぞれ約4〜6分の停止があり、日付が変わった後（2026-12-06の00:41と02:50）にも続いた。停止のたびに実行中の作業が中断され、背景ジョブの実行は停止区間にデータベース書き込みのタイムアウトに当たった。復旧はいずれも自動であった。
+- **2026-12-06** — 本リポジトリを本件の記録として指す形で、Museチームへアプリ内のバグレポートを提出した。
+
 ## Contents
 
 - [SKILL.md](SKILL.md) — the full skill document: design, signals and level judgment, threshold calibration, gate usage and exit codes, rollout procedure, environment variables, operating notes.
