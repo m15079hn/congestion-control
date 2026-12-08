@@ -124,14 +124,14 @@ The field report above details a single day. For the record, the failures that l
 
 ## Contents
 
-- [SKILL.md](SKILL.md) — the full skill document: design, signals and level judgment, threshold calibration, gate usage and exit codes, rollout procedure, environment variables, operating notes.
+- [SKILL.md](SKILL.md) — the full skill document: design, signals and level judgment, threshold calibration, gate usage and exit codes, rollout procedure, environment variables, operating notes, and an FAQ.
 - [reference/](reference/) — the reference implementation: `congestion_watch.py` (watcher and brief writer), `concurrency_gate.py` (the gate), plus the marker/stop-flag helpers and example brief/log formats.
 - [BACKTEST.md](BACKTEST.md) — the backtest method and results, including what could not be measured.
 - [REVIEW.md](REVIEW.md) — the persona review record (first-time adopter, parallel-workload operator, cautious adopter) and how each finding was addressed.
 
 ## 収録物
 
-- SKILL.md — スキルの正本文書。設計、信号と段階判定、閾値の較正、ゲートの使い方と終了コード、導入手順、環境変数、運用の注意。
+- SKILL.md — スキルの正本文書。設計、信号と段階判定、閾値の較正、ゲートの使い方と終了コード、導入手順、環境変数、運用の注意、よくある問い。
 - reference/ — 参照実装。見張り（congestion_watch.py）とゲート（concurrency_gate.py）、マーカーと停止フラグのヘルパー、ブリーフとログの作例。
 - BACKTEST.md — バックテストの方法と結果、測れなかった範囲。
 - REVIEW.md — ペルソナレビューの記録（初回導入者、並行稼働の運用者、慎重な利用者）と、指摘への反映。
