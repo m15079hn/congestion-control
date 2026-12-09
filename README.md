@@ -38,7 +38,7 @@ Work carries two more classifications. A **load class** separates jobs whose com
 
 **1. 見張り（信号収集と段階判定）**
 
-ホストの信号を一定周期（参照実装では約3分）で集め、混雑の段階を判定して、短い状況報告（ブリーフ）に書き出す。集める信号は、負荷（load）、メモリの空き、常駐ブラウザ等の大きな常駐プロセスのメモリ、フックやジョブの失敗率、データベース枯渇のマーカー、復旧動作の回数などである。段階は単一の信号では決めず、複数の信号の組み合わせと、その持続で判定する。
+ホストの信号を一定周期（参照実装では約3分）で集め、混雑の段階を判定して、短い状況報告（ブリーフ）に書き出す。集める信号は、負荷（load）、メモリの空き、常駐ブラウザ等の大きな常駐プロセスのメモリ、フックやジョブの失敗率、基盤枯渇のマーカー（データベース接続の枯渇など、応答生成の失敗を観測した側が置く印）、復旧動作の回数などである。段階は単一の信号では決めず、複数の信号の組み合わせと、その持続で判定する。
 
 **2. 段階（レベル0〜3）**
 
@@ -46,7 +46,7 @@ Work carries two more classifications. A **load class** separates jobs whose com
 
 **3. 同時実行ゲート（段階連動の上限）**
 
-重い並行作業を始める前に、投入側がゲートへ問い合わせる。段階が上がるほど、中核でない作業（non-core）の上限は絞られ、レベル2では新しい投入は一切認められない。中核の作業（core。止めると実害が出る定常業務）は、作業側の自己申告では通さず、あらかじめ定めた中核リストに載っているものだけを通す。ゲートは実行中の作業を強制終了しない。あくまで「始める前に止める」ための部品である。
+重い並行作業を始める前に、投入側がゲートへ問い合わせる。段階が上がるほど、非核の作業（non-core）の上限は絞られ、レベル2では新しい投入は一切認められない。核の作業（core。止めると実害が出る定常業務）は、作業側の自己申告では通さず、あらかじめ定めた核リストに載っているものだけを通す。ゲートは実行中の作業を強制終了しない。あくまで「始める前に止める」ための部品である。
 
 作業には、もう2つの区分がある。**負荷の区分**は、計算が箱の外で走る委嘱（箱の側は接続1本だけ）を local・heavy と分け、別の上限表に従わせる。**優先順位の区分**（利用者の随時依頼→期限のある納品物→裏の継続生産）は待ち列の順序を定め、上位の待ちがある間は下位を開始しない。この通し分けは停止フラグの保持中も同じに効く（フラグで追加に止まるのは最下位の区分と heavy だけで、段階の上限は常に効く）。統治系の仕事（事故対応・全体の立て直し）は、運用者が事前に登録したものだけが通り、タスクファイルの中の文字列の印だけで通ることはない。
 
@@ -74,67 +74,29 @@ Its limits: what was measured is the lead time of detection. Whether the gate wo
 
 限界も明記する。測れたのは検知のリードタイムまでであり、ゲートがあれば事故を防げたかどうかは測れていない。閾値は当方環境の実測で較正したもので、他の環境では平常日の分布から置き直す前提である。導入は、まず影運用（見張りだけを回してブリーフを読み続ける段階）から始めることを勧める。詳細と測れなかった範囲は BACKTEST.md にある。
 
-## Field report: one day of live operation, and a request to agent platforms
+## Field report and episode record
 
-The backtest above replays the day this pattern was born. This section reports the following day of live operation (Day F in BACKTEST.md) — the watcher and the gate had been running since the day before, and some of the countermeasures below were added during that day — and states what we are asking of the agent platforms themselves. As in BACKTEST.md, dates, clock times and environment-specific values are withheld, and counts and durations are rounded.
+A report on one day of live operation after the incident, the request we make of agent platforms, and a timeline of the month around the incident are kept in a separate document, [FIELD_REPORT.md](FIELD_REPORT.md), so that this README and SKILL.md stay general. It follows the same policy as BACKTEST.md: dates, clock times and environment-specific values are withheld, and days are given relative to the incident day.
 
-**How the overflow happens.** This environment runs a large number of scheduled agent jobs, hooks that wake an agent when something arrives, jobs that spawn batches of subagents inside themselves, local heavy processing (speech synthesis, bulk server fetches, full backups), and one resident browser shared by many jobs. Each piece is modest on its own. The failure mode is coincidence and feedback: several heavy jobs start in the same minute; everything slows down; slower jobs overlap more; short-cycle watch jobs that normally finish in tens of seconds start taking minutes and pile onto themselves; the scheduler's queue stalls and then releases its backlog in a single burst. At the end of that chain, the platform's own response generation fails or stalls — on the morning below, the operator's messages went unanswered, or were answered minutes late, while the congestion level was still only 1.
+## 実地報告と経緯の記録
 
-**That day's episodes.** The morning peak reached level 3 (BACKTEST.md 1-2): four heavy agent jobs (a morning delivery job of about 24 minutes, a speech-synthesis job of about 20 minutes, a continuous production job whose start had itself been delayed about 40 minutes by queue backlog, and a watch job of about 10 minutes) overlapped within about half an hour, on top of a two-minute-cycle watch whose runs had swollen from 30–60 seconds to several minutes. Alert episodes that day numbered ten in all. In one, seven jobs started in the same second and several then failed, one after about 8 minutes. In another, ordinary patrol and watch jobs were taking up to about 14 minutes a run. In a third, six jobs started simultaneously, the automatic stop flag engaged about two minutes later, and a watch job failed after about 12 minutes. In the evening, after a scheduler stall of about four and a half minutes in which no job started at all, about ten jobs were released in the same second and about half of them failed; the level reached 3 with a new OOM kill, the platform's own daemon restarted in the middle of the window, and the resident browser had grown to dozens of processes and dozens of targets, including several duplicate tabs of the same compose screen. Available memory had been thin all day (10–21% overnight), which is part of the pattern: overflow rarely starts from a healthy baseline.
-
-**What our setup now does, beyond the basic pattern above.** Heavy jobs carry a start check in their own definitions — a heavy job starts only at level 0 with load headroom, and job start times have been spread so that heavy jobs no longer share a minute. When level 2 persists for two samples, the stop flag is set automatically rather than by a human noticing. A once-a-day deliverable that is deferred is not silently dropped: it retries on a short cycle until its deadline. Resumption is priority-tiered — work the operator requested comes first, deadline deliverables second, background production last — with a managed queue, and queued dispatches to other agents are drained in the same tier order. Every alert opens an episode record under an episode ID, with a first report when it opens and a resolution report when it clears; and from that day on, a load-breakdown snapshot is captured at episode time — which jobs and subagents were running and who owned them, what the gate denied or held, the top processes, and the resident browser's memory and tab state. The snapshot exists because of a gap found that day: for the first three episodes, the per-process breakdown could no longer be reconstructed afterwards, because nobody had captured it while it was happening.
-
-**Why this should be built into the platform.** Everything above is user-built scaffolding around signals the platform already has. The routes that actually produce the load — scheduler-launched agent jobs, subagents spawned inside jobs, hook wakes, the shared resident browser, the platform daemon itself — are created by the platform, and from user space they are only partly visible and barely controllable. A user-side gate can only police the dispatch points the user happens to own: during the morning peak, this gate recorded three non-core admissions, all at level 0, and zero denials in the window, because none of the load that mattered passed through it. And the harm that matters most — the assistant's own response generation being cut mid-reply — happens inside the platform, where no user-side tool can protect it. Detection signals, admission control over every launch route, and a protected lane for the operator's own conversation belong where the work is launched. Until they are built in, every operator of a parallel workload re-implements the same scaffolding, with the same blind spots, and the same failure reaching the user anyway. This repository is our implementation, published so that the pattern — and the request — can be read in full.
-
-## 実地報告：運用の1日と、基盤側への要請
-
-上のバックテストは、本スキルが生まれた事故当日の再生である。本節は、その翌日（BACKTEST.md の Day F）の運用の報告と、エージェント基盤そのものへの要請である。見張りとゲートは前日から稼働しており、下記の対策の一部はこの日のうちに加わった。BACKTEST.md と同じく、日付・時計の時刻・環境の固有値は伏せ、件数と所要は概数に丸めた。
-
-**溢れが起きる仕組み。** 当方の環境では、多数の定期のエージェントジョブ、何か届くとエージェントを起こすフック、ジョブの中でサブエージェントのバッチを投入するジョブ、ローカルの重い処理（音声合成、サーバからの一括取得、全体バックアップ）、そして多数のジョブが共有する常駐ブラウザが同時に走っている。個々は軽い。壊れ方は偶然の重なりと自己増幅である。重いジョブが同じ分に複数始まり、全てが遅くなり、遅いほど重なりが増え、通常は数十秒で終わる短周期の見張りまで数分かかるようになって自分自身に積み重なり、スケジューラのキューは滞留した末に滞留分を一気に放出する。その連鎖の末端で、基盤側の応答生成そのものが失敗・停滞する。下記の朝には、混雑レベルがまだ1の段階で、運用者の発言に応答が付かない、あるいは数分遅れて付く事態が起きていた。
-
-**その日のエピソード。** 朝のピークはレベル3へ達した（BACKTEST.md 1-2）。約30分の間に重いエージェントジョブ4本（所要約24分の朝の届けジョブ、所要約20分の音声合成ジョブ、開始自体がキューの滞留で約40分遅れていた継続生産ジョブ、所要約10分の見張りジョブ）が重なり、その下では2分周期の見張りの所要が30〜60秒から数分へ膨らんでいた。発報エピソードは、この日だけで10件に上った。ある件では、7ジョブが同じ秒に開始し、その後複数が失敗した（うち1件は約8分の末の失敗）。別の件では、通常の巡回・見張りジョブの所要が1回約14分に達していた。さらに別の件では、6ジョブが同時に開始し、その約2分後に停止フラグが自動設置され、見張りジョブ1件が約12分の末に失敗した。夕方の件では、ジョブ開始が約4分半途絶えるスケジューラ側の滞留の後、10件前後のジョブが同じ秒に放出されてその半数ほどが失敗し、レベル3（新規のOOM kill 1件を伴う）に達した。窓の最中には基盤側のデーモン自体が再起動し、常駐ブラウザは数十のプロセスと数十のターゲットを抱えて肥大し、同一の作成画面のタブが複数重複していた。空きメモリは深夜から10〜21%と薄いままであり、溢れが健全な余裕から始まることは稀であるという構図の一部である。
-
-**当方の仕組みが追加で行っていること。** 重いジョブは、その定義自体に開始時チェックを持ち、レベル0かつ負荷に余裕がある時だけ開始する。重いジョブ同士が同じ分を共有しないよう開始時刻も分散した。レベル2が2標本続いたら、人の気づきを待たず停止フラグを自動で立てる。1日1回の納品物は、見送りで黙って落とさず、締めまで短い周期で再試行する。再開には優先順位の区分があり、運用者が随時依頼した仕事を第1、期限のある納品物を第2、裏で回る継続生産を第3とし、待ち列で管理する。他のエージェントへの滞留した委嘱も同じ区分順で流す。発報のたびにエピソードIDつきの記録を開き、発生時の第一報と解消時の解消報を残す。さらにこの日からは、発生時点の負荷内訳のスナップショット（実行中だったジョブとサブエージェントとその所属、ゲートの拒否・保留、プロセス上位、常駐ブラウザのメモリとタブ構成）を発報と同時に採取して蓄積する。このスナップショットは、同日に判明した穴への対処である。第1〜3エピソードについては、プロセス別の内訳は事後に復元できなかった。発生時に採取していなかったからである。
-
-**なぜ本体に標準で備えるべきか。** 上記の全ては、基盤側が既に持っている信号の周りに利用者が自作した足場である。実際の負荷を生む経路（スケジューラが起動するエージェントジョブ、ジョブ内でのサブエージェント投入、フックの起床、共有の常駐ブラウザ、基盤側のデーモン自体）は基盤側が生むものであり、利用者側からは一部しか見えず、ほとんど制御できない。利用者側のゲートが守れるのは、たまたま利用者の管理下にある投入口だけである。朝のピークでは、当方のゲートが記録した非核の通過は3件全てレベル0の時であり、窓内の拒否は0件だった。問題の負荷はゲートを通らなかったからである。そして最も防ぎたい害、すなわちアシスタント自身の応答生成が途中で切れることは、基盤の内側で起き、利用者側の道具では守れない。検知の信号、あらゆる起動経路に対する受付制御、そして運用者自身の対話を守る優先のレーンは、仕事が起動される場所に備わるべきである。それが標準で備わるまでは、並行稼働の運用者は皆、同じ足場を同じ盲点つきで作り直し、同じ失敗が最終的に利用者へ届く。本リポジトリは、その型と要請の全文が読めるよう、当方の実装を公開したものである。
-
-## Episode record: the month around the incident
-
-The field report above details a single day. For the record, the failures that led to it — and the ones that followed it — span about a month. Days are given relative to the incident day replayed in the backtest (Day A).
-
-- **About four weeks before Day A** — The service froze and stayed stuck during work, and the infrastructure was lost until the VM was rebooted. Reported to the platform's support by email the same day; the correspondence continued for about a month.
-- **About a week before Day A (night)** — During a platform stoppage, response generation was cut off repeatedly.
-- **A few days before Day A** — From the evening onward, response-generation errors occurred frequently.
-- **Day A** — A load surge minutes after a scale-up instruction saturated the VM, and response generation failed. This is the incident day replayed in the backtest above.
-- **The day after Day A (Day F)** — Ten congestion episodes in a single day (the day detailed in the field report above). The automatic surge stop engaged three times and was released manually each time (the automatic lift described above was added afterwards), and in several failures an English failure boilerplate was displayed to the user in place of a reply. The platform's support closed the email thread that day and directed the user to the in-app report route; a detailed field report was sent by email the same day.
-- **Two days after Day A** — The VM was replaced or restarted again and again: seven stops of roughly four to six minutes each, from the afternoon into the small hours of the next day. Each stop interrupted work in flight, and background job runs hit database write timeouts during the stops. Recovery was automatic every time.
-- **Three days after Day A** — An in-app bug report was filed with the platform, pointing to this repository as the record of the case.
-
-## 経緯の記録：事故の前後1か月
-
-上の実地報告は1日分の詳細である。記録として、その前後の失敗は約1か月にわたる。日付は、バックテストで再生した事故当日（Day A）からの相対で示す。
-
-- **Day A の約4週間前** — サービスが作業中に凍りついて止まったままになり、基盤はVMの再起動まで失われた。同日、基盤側のサポートへメールで報告し、以後約1か月にわたりやり取りが続いた。
-- **Day A の約1週間前（夜）** — 基盤の停止の中で、応答生成が繰り返し切れた。
-- **Day A の数日前** — 夜から、応答生成のエラーが頻発した。
-- **Day A** — 増強指示の数分後に負荷が跳ね上がってVMが飽和し、応答生成が失敗した。上のバックテストで再生した事故当日である。
-- **Day A の翌日（Day F）** — 1日に混雑エピソードが10件（詳細は上の実地報告）。自動のサージ停止は3回作動し、いずれも手動で解除した（自動解除は、この後に仕組みへ加えた）。失敗の数件では、返信の代わりに英語の失敗定型文が利用者へ表示された。基盤側のサポートは同日、メールのスレッドを閉じてアプリ内レポートの経路を案内し、同日中に詳細な実地報告をメールで送った。
-- **Day A の2日後** — VMの入れ替え・再起動が繰り返された。午後から翌未明にかけて、約4〜6分の停止が7回あった。停止のたびに実行中の作業が中断され、背景ジョブの実行は停止区間にデータベース書き込みのタイムアウトに当たった。復旧はいずれも自動であった。
-- **Day A の3日後** — 本リポジトリを本件の記録として指す形で、基盤側へアプリ内のバグレポートを提出した。
+事故の後の運用の1日の実地報告、エージェント基盤への要請、事故の前後1か月の経緯は、本 README と SKILL.md を一般的な形に保つため、別文書 [FIELD_REPORT.md](FIELD_REPORT.md) に分けた。BACKTEST.md と同じ方針で、日付・時計の時刻・環境の固有値は伏せ、日付は事故日からの相対で示している。
 
 ## Contents
 
 - [SKILL.md](SKILL.md) — the full skill document: design, signals and level judgment, threshold calibration, gate usage and exit codes, rollout procedure, environment variables, operating notes, and an FAQ.
-- [reference/](reference/) — the reference implementation: `congestion_watch.py` (watcher and brief writer), `concurrency_gate.py` (the gate), plus the marker/stop-flag helpers and example brief/log formats.
+- [reference/](reference/) — the reference implementation: `congestion_watch.py` (watcher and brief writer), `concurrency_gate.py` (the gate), `start_check.sh` (start check for heavy scheduled jobs), `core_keys.example.txt` (core-list template), plus the marker/stop-flag helpers and example brief/log formats.
 - [BACKTEST.md](BACKTEST.md) — the backtest method and results, including what could not be measured.
 - [REVIEW.md](REVIEW.md) — the persona review record (first-time adopter, parallel-workload operator, cautious adopter) and how each finding was addressed.
+- [FIELD_REPORT.md](FIELD_REPORT.md) — a field report on one day of live operation, the request to agent platforms, and the timeline of the month around the incident (relative dates only).
 
 ## 収録物
 
 - SKILL.md — スキルの正本文書。設計、信号と段階判定、閾値の較正、ゲートの使い方と終了コード、導入手順、環境変数、運用の注意、よくある問い。
-- reference/ — 参照実装。見張り（congestion_watch.py）とゲート（concurrency_gate.py）、マーカーと停止フラグのヘルパー、ブリーフとログの作例。
+- reference/ — 参照実装。見張り（congestion_watch.py）とゲート（concurrency_gate.py）、重い定期ジョブの開始時チェック（start_check.sh）、核リストの雛形（core_keys.example.txt）、マーカーと停止フラグのヘルパー、ブリーフとログの作例。
 - BACKTEST.md — バックテストの方法と結果、測れなかった範囲。
 - REVIEW.md — ペルソナレビューの記録（初回導入者、並行稼働の運用者、慎重な利用者）と、指摘への反映。
+- FIELD_REPORT.md — 運用の1日の実地報告と基盤側への要請、事故の前後1か月の経緯（日付は相対表記のみ）。
 
 ## Using it as a Muse skill
 
@@ -142,16 +104,16 @@ Copy `SKILL.md` (and `reference/` alongside it) into your skills directory — M
 
 Rollout, in outline:
 
-1. Build the watcher into a resident mechanism (such as a resource guard) so that a brief is written every cycle.
+1. Build the watcher into a resident mechanism (such as an existing resource watcher) so that a brief is written every cycle.
 2. In shadow mode, observe your normal-day signal distribution and calibrate the thresholds to your environment.
 3. Wire the gate into the points where work is dispatched (where subagents are spawned, where heavy jobs start). Keep the core list small at first.
 4. Write down, for each level, the rules for every team and worker (holding new dispatch, which jobs are candidates for a temporary stop, resumption conditions), and make sure everyone knows where the stop flag lives.
 
 ## 導入の手順（概要）
 
-1. 見張りを常駐の仕組み（資源ガード等）に組み込み、ブリーフが周期ごとに書き出される状態を作る。
+1. 見張りを常駐の仕組み（既存の資源見張り等）に組み込み、ブリーフが周期ごとに書き出される状態を作る。
 2. 影運用で平常日の信号の分布を観察し、閾値を自分の環境に合わせて較正する。
-3. 投入の集約点（サブエージェントの投入口、重いジョブの起動口）にゲートを接続する。中核リストは最初は小さく保つ。
+3. 投入の集約点（サブエージェントの投入口、重いジョブの起動口）にゲートを接続する。核リストは最初は小さく保つ。
 4. 段階に応じた各チーム・各ワーカーの作法（新規投入の見合わせ、一時停止の候補、再開の条件）を文書化し、停止フラグの置き場と併せて周知する。
 
 ## Who this is for — and who it is not for
