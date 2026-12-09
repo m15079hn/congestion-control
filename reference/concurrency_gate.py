@@ -209,8 +209,8 @@ GOV_DIR = os.environ.get("GATE_GOVERNANCE_DIR", os.path.join(STATE_DIR, "gate_go
 HOLD_STATE = os.environ.get("GATE_HOLD_STATE", os.path.join(STATE_DIR, "surge_hold_auto.json"))
 EVENT_LOG = os.environ.get("GATE_EVENT_LOG", os.path.join(STATE_DIR, "gate_events.jsonl"))
 CORES = max(1, os.cpu_count() or 4)
-# ---- 上限の表（設定値。既定値の根拠は 2026-12-04 の実測：4コアの箱で
-# 通常区分は level 0 で 4 本までが安定域だった。コア数連動を既定とする） ----
+# ---- 上限の表（設定値。既定値の根拠は開発側環境の実測：level 0 では
+# コア数と同じ本数までが安定域だった。コア数連動を既定とする） ----
 CAPS = {0: CORES, 1: 2, 2: 0, 3: 0}
 REMOTE_CAPS = {0: CORES, 1: 2, 2: 1, 3: 0}
 STATE_STALE_SEC = int(os.environ.get("GATE_STATE_STALE_SEC", "600"))
@@ -219,7 +219,7 @@ QUEUE_DEFAULT_TTL_MIN = float(os.environ.get("GATE_QUEUE_TTL_MIN", "30"))
 GOV_DEFAULT_TTL_MIN = float(os.environ.get("GATE_GOVERNANCE_TTL_MIN", "120"))
 MANUAL_HOLD_MAX_SEC = int(os.environ.get("GATE_MANUAL_HOLD_MAX_SEC", str(2 * 3600)))
 REINSTALL_WINDOW_SEC = int(os.environ.get("GATE_REINSTALL_WINDOW_SEC", "3600"))
-# 再開判定の閾値（既定値の根拠は 2026-12-04 の実測：load5 の light 閾値は
+# 再開判定の閾値（既定値の根拠は開発側環境の実測：load5 の light 閾値は
 # コア数×2、MemAvailable の下限は 15%）
 RESUME_LOAD5_MAX = float(os.environ.get("GATE_RESUME_LOAD5_MAX", str(CORES * 2)))
 RESUME_MEM_MIN_PCT = float(os.environ.get("GATE_RESUME_MEM_MIN_PCT", "15"))

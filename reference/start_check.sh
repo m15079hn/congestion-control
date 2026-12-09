@@ -10,7 +10,13 @@
 #   次の定期の回で改めて判定する（溜めて一斉に再投入しない）。
 #
 # 判定（先に当たったものが理由になる）：
-#   1. 停止フラグ（SURGE_HOLD）または停止スイッチ（GLOBAL_STOP）がある → 見送り
+#   1. 停止スイッチ（GLOBAL_STOP）がある → 見送り
+#      停止フラグ（SURGE_HOLD）がある → 原則として見送り。ただし区分
+#      （START_CHECK_TIER）が渡された時は、同時実行ゲートの通し分けと
+#      同じ扱いにする：手動ホールド（release: manual until …）が有効な
+#      間は見送り、自動ホールドは第1区分と、締め
+#      （START_CHECK_DEADLINE）まで2時間以内の第2区分だけを通す
+#      （この後の level 判定には従う）。区分が無ければ見送り。
 #   2. ブリーフが無い・読めない・level が無い・updated_at が無い・鮮度切れ
 #      → 見送り（fail-closed。見張りが止まった時に古い level を信じない）
 #   3. level が開始を許す最大（既定1、--heavy の時は0）を超える → 見送り
@@ -61,6 +67,12 @@
 #   START_CHECK_GATE_ERROR  ゲート異常時の扱い：skip（既定、見送り）／allow（素通り）。
 #                           allow は、導入側が事前に「ゲート異常は素通り」と決めた
 #                           場合だけ使う。
+#   START_CHECK_TIER        優先順位の区分（1|2|3）。ラッパー
+#                           （導入側の起動ラッパー等）が、同時実行ゲートの
+#                           tiercheck へ渡したのと同じ区分を渡すための
+#                           任意指定。停止フラグの通し分けにだけ使う。
+#   START_CHECK_DEADLINE    第2区分の締め（ISO時刻）。START_CHECK_TIER=2
+#                           の時に、締めまで2時間以内かを判定する。
 #   START_CHECK_PYTHON      Python の実行ファイル（既定 python3）
 #
 # 前提：Python 3.9 以上（ブリーフの JSON と時刻の読み取りに使う。標準ライブラリのみ）。
@@ -100,14 +112,66 @@ skip() {
   exit 3
 }
 
-# 1. 停止フラグ・停止スイッチ（取り消しはローカルのフラグで先に効かせる）
-[ -e "$HOLD" ] && skip "停止フラグ（SURGE_HOLD）あり"
+# 1. 停止スイッチ・停止フラグ（取り消しはローカルのフラグで先に効かせる）
 [ -e "$STOP" ] && skip "停止スイッチ（GLOBAL_STOP）あり"
+if [ -e "$HOLD" ]; then
+  # 停止フラグの通し分け（区分が渡された時だけ。同時実行ゲートの
+  # tiercheck と同じ扱いに揃える）：手動ホールド（release: manual
+  # until …）が有効な間は見送る。自動ホールドは、第1区分と、締めまで
+  # 2時間以内の第2区分だけを通す（この後の level 判定には従う）。
+  # 区分が渡されなければ従来どおり見送る。判定に失敗したら見送る
+  # （fail-closed）。
+  HOLD_VERDICT="$("$PY" - "$HOLD" "${START_CHECK_TIER:-}" "${START_CHECK_DEADLINE:-}" 2>/dev/null <<'PYEOF'
+import os, re, sys
+from datetime import datetime, timedelta, timezone
+path, tier, deadline = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    mtime = datetime.fromtimestamp(os.path.getmtime(path), timezone.utc)
+except Exception:
+    print("SKIP 停止フラグ（SURGE_HOLD）あり（読み取り失敗）"); sys.exit(0)
+m = re.search(r"release:\s*manual\s+until\s+(\S+)", text)
+if m:
+    try:
+        until = datetime.fromisoformat(m.group(1))
+        if until.tzinfo is None:
+            # 時差の無い表記は JST（+09:00 固定）とみなす。同時実行ゲート
+            # （concurrency_gate.py）の読みに揃える（端末の地方時で読むと
+            # UTC のホストでは9時間ずれる。2026-12-05 再照合の必須条件）。
+            until = until.replace(tzinfo=timezone(timedelta(hours=9)))
+        # 手動扱いの打ち切り（設置＋2時間）。参照実装では mtime を設置
+        # 時刻の近似として使う（厳密な初回観測時刻の管理はゲート側）。
+        if min(until, mtime + timedelta(hours=2)) > datetime.now(timezone.utc):
+            print("SKIP 停止フラグ（SURGE_HOLD・手動ホールド）あり"); sys.exit(0)
+    except ValueError:
+        pass  # 時刻が読めない印はゲート側の扱いに合わせ、手動とはみなさない
+if tier == "1":
+    print("PASS"); sys.exit(0)
+if tier == "2" and deadline:
+    try:
+        dl = datetime.fromisoformat(deadline)
+        if dl.tzinfo is None:
+            # 時差の無い表記は JST（+09:00 固定）とみなす（上記と同じ）
+            dl = dl.replace(tzinfo=timezone(timedelta(hours=9)))
+        if (dl - datetime.now(timezone.utc)).total_seconds() <= 2 * 3600:
+            print("PASS"); sys.exit(0)
+    except ValueError:
+        pass
+print("SKIP 停止フラグ（SURGE_HOLD）あり")
+PYEOF
+)" || HOLD_VERDICT=""
+  case "$HOLD_VERDICT" in
+    PASS) : ;;
+    SKIP*) skip "${HOLD_VERDICT#SKIP }" ;;
+    *) skip "停止フラグ（SURGE_HOLD）あり" ;;
+  esac
+fi
 
 # 2〜3・3b. ブリーフの level・鮮度と、--heavy の時の load1（読めない・古い時は fail-closed）
 VERDICT="$("$PY" - "$BRIEF" "$STALE" "$MAX_LEVEL" "$HEAVY" "$HEAVY_LOAD1_MAX" 2>/dev/null <<'PYEOF'
 import json, os, sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 path, stale, max_level = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 heavy = sys.argv[4] == "1"
 try:
@@ -121,7 +185,8 @@ if not isinstance(lv, int) or isinstance(lv, bool):
 try:
     t = datetime.fromisoformat(upd)
     if t.tzinfo is None:
-        t = t.astimezone()  # 時差の無い表記はホストのローカル時刻とみなす
+        # 時差の無い表記は JST（+09:00 固定）とみなす（ゲート側の読みに揃える）
+        t = t.replace(tzinfo=timezone(timedelta(hours=9)))
     age = (datetime.now(timezone.utc) - t).total_seconds()
 except Exception:
     print("SKIP ブリーフの updated_at が無い・読めない"); sys.exit(0)

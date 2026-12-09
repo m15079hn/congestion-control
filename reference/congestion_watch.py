@@ -175,7 +175,7 @@ TH = {
     # S5 参考信号（資源見張り duration 平均、ms）
     "s5_info_ms": 3000,
     # S0 load5（コア数連動）
-    "s0_light": CORES * 2,     # 8（4コア）
+    "s0_light": CORES * 2,     # コア数×2
     "s0_strong": CORES * 3,    # 12。2回連続で strong
     "s0_escalate": CORES * 4,  # 16。10分持続で escalate
     "s0_escalate_hold_sec": 600,
