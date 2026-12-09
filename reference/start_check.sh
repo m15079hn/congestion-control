@@ -24,7 +24,7 @@
 #       （既定はコア数×2）以上でも見送る。load1 が無い・読めない時も
 #       見送る（fail-closed）。害は level 1 の窓でも起きるため、重い
 #       ジョブは「静かな時だけ始める」側に倒す。
-#   4. START_CHECK_GATE が指定されていれば concurrency_gate.py check を呼び、
+#   4. START_CHECK_GATE が指定されていれば concurrency_gate.py check を呼び（START_CHECK_TIER があれば --tier と --deadline も渡す）、
 #      その結果（0=許可／3=拒否）に従う。ゲート自体の異常（0・3以外）は
 #      START_CHECK_GATE_ERROR（既定 skip＝見送り）に従う。
 #   5. ここまで通れば開始してよい。
@@ -70,14 +70,16 @@
 #   START_CHECK_TIER        優先順位の区分（1|2|3）。ラッパー
 #                           （導入側の起動ラッパー等）が、同時実行ゲートの
 #                           tiercheck へ渡したのと同じ区分を渡すための
-#                           任意指定。停止フラグの通し分けにだけ使う。
+#                           任意指定。停止フラグの通し分けと、ゲートの check へ渡す区分に使う。
 #   START_CHECK_DEADLINE    第2区分の締め（ISO時刻）。START_CHECK_TIER=2
 #                           の時に、締めまで2時間以内かを判定する。
+#   CONGESTION_TZ           時差の無い時刻（停止フラグの until・締め・ブリーフの
+#                           updated_at）を読むタイムゾーン（IANA 名。既定は
+#                           ホストのローカル時刻。ゲート・見張りと同じ値を渡すこと）
 #   START_CHECK_PYTHON      Python の実行ファイル（既定 python3）
 #
 # 前提：Python 3.9 以上（ブリーフの JSON と時刻の読み取りに使う。標準ライブラリのみ）。
-# 注意：ゲートの鮮度判定は updated_at が無い状態を通すが、本台本は無い場合も
-#   見送る（定期ジョブの開始条件として、より慎重な側に倒す）。
+# 注意：ブリーフの level・updated_at が無い・読めない場合は見送る（ゲートの状態ファイルの扱いと同じ fail-closed）。
 set -u
 
 usage() { echo "usage: $0 [--key <作業キー>] [--heavy]" >&2; exit 2; }
@@ -124,6 +126,19 @@ if [ -e "$HOLD" ]; then
   HOLD_VERDICT="$("$PY" - "$HOLD" "${START_CHECK_TIER:-}" "${START_CHECK_DEADLINE:-}" 2>/dev/null <<'PYEOF'
 import os, re, sys
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+
+def _tz():
+    # 時差の無い時刻を読むタイムゾーン。同時実行ゲート・見張りの _tz() と
+    # 同じ決め方（CONGESTION_TZ、未指定・不正ならホストのローカル時刻）。
+    name = os.environ.get("CONGESTION_TZ")
+    if name:
+        try:
+            return ZoneInfo(name)
+        except Exception:
+            pass
+    return datetime.now().astimezone().tzinfo
 path, tier, deadline = sys.argv[1], sys.argv[2], sys.argv[3]
 try:
     with open(path, encoding="utf-8") as f:
@@ -136,10 +151,10 @@ if m:
     try:
         until = datetime.fromisoformat(m.group(1))
         if until.tzinfo is None:
-            # 時差の無い表記は JST（+09:00 固定）とみなす。同時実行ゲート
-            # （concurrency_gate.py）の読みに揃える（端末の地方時で読むと
-            # UTC のホストでは9時間ずれる。2026-12-05 再照合の必須条件）。
-            until = until.replace(tzinfo=timezone(timedelta(hours=9)))
+            # 時差の無い表記は、設定したタイムゾーン（CONGESTION_TZ、未指定
+            # ならホストのローカル時刻）の時刻として読む。同時実行ゲートの
+            # _parse_ts と同じ読みである。
+            until = until.replace(tzinfo=_tz())
         # 手動扱いの打ち切り（設置＋2時間）。参照実装では mtime を設置
         # 時刻の近似として使う（厳密な初回観測時刻の管理はゲート側）。
         if min(until, mtime + timedelta(hours=2)) > datetime.now(timezone.utc):
@@ -152,8 +167,8 @@ if tier == "2" and deadline:
     try:
         dl = datetime.fromisoformat(deadline)
         if dl.tzinfo is None:
-            # 時差の無い表記は JST（+09:00 固定）とみなす（上記と同じ）
-            dl = dl.replace(tzinfo=timezone(timedelta(hours=9)))
+            # 時差の無い表記は設定したタイムゾーンの時刻として読む（上記と同じ）
+            dl = dl.replace(tzinfo=_tz())
         if (dl - datetime.now(timezone.utc)).total_seconds() <= 2 * 3600:
             print("PASS"); sys.exit(0)
     except ValueError:
@@ -172,6 +187,19 @@ fi
 VERDICT="$("$PY" - "$BRIEF" "$STALE" "$MAX_LEVEL" "$HEAVY" "$HEAVY_LOAD1_MAX" 2>/dev/null <<'PYEOF'
 import json, os, sys
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+
+def _tz():
+    # 時差の無い時刻を読むタイムゾーン。同時実行ゲート・見張りの _tz() と
+    # 同じ決め方（CONGESTION_TZ、未指定・不正ならホストのローカル時刻）。
+    name = os.environ.get("CONGESTION_TZ")
+    if name:
+        try:
+            return ZoneInfo(name)
+        except Exception:
+            pass
+    return datetime.now().astimezone().tzinfo
 path, stale, max_level = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 heavy = sys.argv[4] == "1"
 try:
@@ -185,8 +213,8 @@ if not isinstance(lv, int) or isinstance(lv, bool):
 try:
     t = datetime.fromisoformat(upd)
     if t.tzinfo is None:
-        # 時差の無い表記は JST（+09:00 固定）とみなす（ゲート側の読みに揃える）
-        t = t.replace(tzinfo=timezone(timedelta(hours=9)))
+        # 時差の無い表記は設定したタイムゾーンの時刻として読む（ゲートと同じ）
+        t = t.replace(tzinfo=_tz())
     age = (datetime.now(timezone.utc) - t).total_seconds()
 except Exception:
     print("SKIP ブリーフの updated_at が無い・読めない"); sys.exit(0)
@@ -221,9 +249,21 @@ case "$VERDICT" in
   *) skip "ブリーフの判定ができない（Python の実行に失敗）" ;;
 esac
 
-# 4. ゲートが使える環境では check を併用する（スロットは取らない）
+# 4. ゲートが使える環境では check を併用する（スロットは取らない）。
+#    区分（START_CHECK_TIER）が渡されていれば、ゲートにも同じ区分と締めを
+#    渡す。渡さないと、ゲート側では「区分の印が無いもの」として扱われ、
+#    停止フラグの保持中は手前の通し分けで通した第1区分まで拒否される。
+#    区分を渡すと、ゲート側で上位区分の待ちも見るようになる。
 if [ -n "${START_CHECK_GATE:-}" ]; then
-  "$PY" "$START_CHECK_GATE" check --key "$KEY" >/dev/null 2>&1
+  set -- check --key "$KEY"
+  case "${START_CHECK_TIER:-}" in
+    1|2|3)
+      set -- "$@" --tier "$START_CHECK_TIER"
+      if [ -n "${START_CHECK_DEADLINE:-}" ]; then
+        set -- "$@" --deadline "$START_CHECK_DEADLINE"
+      fi ;;
+  esac
+  "$PY" "$START_CHECK_GATE" "$@" >/dev/null 2>&1
   rc=$?
   case "$rc" in
     0) : ;;

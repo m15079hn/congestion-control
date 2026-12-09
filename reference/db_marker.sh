@@ -13,12 +13,11 @@
 set -eu
 MARKER="${MARKER_DB_PATH:-${CONGESTION_STATE_DIR:-$(dirname "$0")/congestion-state}/DB_EXHAUSTION_MARKER}"
 mkdir -p "$(dirname "$MARKER")"
-if [ -n "${CONGESTION_TZ:-}" ]; then
-  TS=$(TZ="$CONGESTION_TZ" date --iso-8601=seconds)
-else
-  TS=$(date --iso-8601=seconds)
-fi
+# 時刻印と掃除の切り目は、同じタイムゾーンで作る（片方だけホストの
+# 地方時で作ると、行頭の文字列比較で切り目が数時間ずれる）
+tzdate() { if [ -n "${CONGESTION_TZ:-}" ]; then TZ="$CONGESTION_TZ" date "$@"; else date "$@"; fi; }
+TS=$(tzdate --iso-8601=seconds)
 printf '%s %s %s\n' "$TS" "${1:-unknown}" "${2:-}" >> "$MARKER"
 # 24時間より古い行の掃除（行頭の ISO 日付で粗く切る。厳密な窓判定は見張り側）
-CUTOFF=$(date -d '24 hours ago' +%Y-%m-%dT%H:%M:%S 2>/dev/null || date -v-24H +%Y-%m-%dT%H:%M:%S)
+CUTOFF=$(tzdate -d '24 hours ago' +%Y-%m-%dT%H:%M:%S 2>/dev/null || tzdate -v-24H +%Y-%m-%dT%H:%M:%S)
 awk -v c="$CUTOFF" '$1 >= c' "$MARKER" > "$MARKER.tmp" && mv "$MARKER.tmp" "$MARKER"

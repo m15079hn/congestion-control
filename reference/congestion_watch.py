@@ -65,8 +65,9 @@
 #   1行残し、ブリーフへ last_auto_lift として載せる。台本から読み手の
 #   場（配分見直しの会議体等）へ直接送る経路は持たないため、標しと
 #   ブリーフを材料として残し、中継は読み手側の巡回が担う形を前提とする。
-#   なお、導入先の実地では「自動設置→自動解除」の一連はまだ観測して
-#   いない（未検証。BACKTEST.md の注意書きも参照）。
+#   導入先の実地では「自動設置→自動解除」の一連を3回観測した（BACKTEST.md
+#   1-3 と第3節の測れた範囲）。再設置の窓の倍増と、手動ホールドとの併存時
+#   の挙動は、まだ観測していない（同第3節の測れなかった範囲）。
 #
 # 使い方：
 #   python3 congestion_watch.py            通常実行（資源見張りの末尾から）
@@ -87,6 +88,8 @@
 #   BROWSER_PROC          S4 で数えるブラウザのプロセス名（部分一致。既定 chrome）
 #   CONGESTION_TZ         時刻の基準（IANA名。既定はホストのローカル時刻）
 #   MARKER_DB_PATH        S6 マーカーの置き場（既定は状態フォルダ）
+#   GATE_SURGE_HOLD       停止フラグの置き場（既定は状態フォルダの SURGE_HOLD。
+#                         ゲート・開始時チェック・surge_hold.sh と同じ値を渡すこと）
 #   CONGESTION_GATE_SCRIPT 自動解除で呼ぶゲート台本の経路（既定はこの
 #                         台本と同じフォルダの concurrency_gate.py）
 #   CONGESTION_LIFT_NOTICE 自動解除の通知の標しファイル（既定は状態
@@ -131,7 +134,7 @@ FLAG_ACTIVE = os.path.join(STATE_DIR, "CONGESTION_ACTIVE")
 FLAG_ESCALATE = os.path.join(STATE_DIR, "CONGESTION_ESCALATE")
 FLAG_LOAD_HIGH = os.path.join(STATE_DIR, "LOAD_HIGH_ACTIVE")
 MARKER_DB = os.environ.get("MARKER_DB_PATH", os.path.join(STATE_DIR, "DB_EXHAUSTION_MARKER"))
-SURGE_HOLD = os.path.join(STATE_DIR, "SURGE_HOLD")
+SURGE_HOLD = os.environ.get("GATE_SURGE_HOLD", os.path.join(STATE_DIR, "SURGE_HOLD"))  # ゲート・開始時チェック・surge_hold.sh と同じ置き場
 GATE_SCRIPT = os.environ.get(
     "CONGESTION_GATE_SCRIPT",
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "concurrency_gate.py"))
@@ -372,7 +375,7 @@ def db_marker_stats(at_dt):
 
 
 def surge_hold_info():
-    """取り消しの即時化フラグ（状態フォルダの SURGE_HOLD）。中身をそのまま返す。"""
+    """取り消しの即時化フラグ（SURGE_HOLD。置き場は GATE_SURGE_HOLD）。中身をそのまま返す。"""
     try:
         with open(SURGE_HOLD, encoding="utf-8") as f:
             return f.read().strip()[:500]
@@ -424,6 +427,7 @@ def maybe_auto_lift_hold(at_dt):
         return {"lifted": bool(rec.get("lifted")),
                 "lifted_to": rec.get("lifted_to"),
                 "required_window_min": rec.get("required_window_min"),
+                "manual_until": rec.get("manual_until"),
                 "reason": rec.get("reason")}
     except Exception as e:
         return {"lifted": False, "error": type(e).__name__}
@@ -613,8 +617,31 @@ RECOVERY_NOTE = ("復旧時：congestion の段階が 0 に戻ったら、エー
                  "元へ戻す。戻した事実は当日ログへ1行残す。")
 
 
+_MANUAL_MARK = "release: manual until"
+
+
+def surge_hold_label(text, auto_lift):
+    """ブリーフに出す停止フラグの状態の文言。手動か自動かの判定と、手動
+    ホールドの期限の判定はゲートが正本である（初回観測時刻を持つのは
+    ゲートだけ）。見張りは autolift の応答（manual_until）を写すだけにする。"""
+    if not text:
+        return "なし"
+    until = (auto_lift or {}).get("manual_until")
+    if until:
+        return (f"あり（手動ホールド。{until} まで自動解除しない。"
+                "保持中は核と登録済みの統治系を除き全て止める）")
+    if _MANUAL_MARK in text:
+        if auto_lift is None or auto_lift.get("error"):
+            return ("あり（手動ホールドの印あり。期限の判定はゲートが行うが、"
+                    "この回はゲートの応答が得られなかった。status で確かめる）")
+        return ("あり（手動ホールドの印はあるが、期限切れか時刻が読めないため"
+                "自動解除の対象として扱われている）")
+    return ("あり（自動解除の対象。保持中は第3区分・区分の印が無いもの・heavy "
+            "を追加で止め、段階の上限は常に効く）")
+
+
 def write_brief(result, level, at_dt, recovered=False, warming_up=False,
-                last_auto_lift=None):
+                last_auto_lift=None, auto_lift=None):
     os.makedirs(BRIEF_DIR, exist_ok=True)
     brief = {
         "updated_at": at_dt.isoformat(timespec="seconds"),
@@ -633,6 +660,7 @@ def write_brief(result, level, at_dt, recovered=False, warming_up=False,
         "recommendations": RECOMMENDATIONS.get(level, []) if level else [],
         "recovery_note": RECOVERY_NOTE,
         "surge_hold": surge_hold_info(),
+        "surge_hold_state": surge_hold_label(surge_hold_info(), auto_lift),
         "noncore_cap": {0: CORES, 1: 2, 2: 0, 3: 0}.get(level),
         "source": "congestion_watch（資源見張り相乗り）。判定はローカル証跡のみ。",
     }
@@ -653,7 +681,7 @@ def write_brief(result, level, at_dt, recovered=False, warming_up=False,
              f"- ブラウザ RSS 合計: {result['signals']['s4_chrome_rss_mb']} MB / MemAvailable {result['signals']['mem_available_pct']}%",
              f"- load: 1分 {result['signals']['s0_load1']} / 5分 {result['signals']['s0_load5']} / 15分 {result['signals']['s0_load15']}",
              f"- DB枯渇マーカー: 15分 {result['signals']['s6_db_marker_15m']}回 / 30分 {result['signals']['s6_db_marker_30m']}回",
-             f"- 非核の同時実行の上限（ゲート）: {brief['noncore_cap']} / SURGE_HOLD: {'あり（自動解除の対象。保持中は第3区分・heavy のみ追加で停止し、段階の上限は常に効く）' if brief['surge_hold'] else 'なし'}",
+             f"- 非核の同時実行の上限（ゲート）: {brief['noncore_cap']} / SURGE_HOLD: {brief['surge_hold_state']}",
              f"- 参考: 資源見張り平均実行時間(1h) {result['signals']['s5_sampler_avg_ms_1h']} ms",
              "",
              "## 当たっている条件"]
@@ -883,7 +911,7 @@ def main():
         except Exception:
             warming = False
     write_brief(result, level, at_dt, recovered=recovered, warming_up=warming,
-                last_auto_lift=st.get("last_auto_lift"))
+                last_auto_lift=st.get("last_auto_lift"), auto_lift=auto_lift)
 
     append_log({
         "ts": at_dt.isoformat(timespec="seconds"),

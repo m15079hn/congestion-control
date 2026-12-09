@@ -64,7 +64,7 @@
 #      remote 区分の上限は level 0 → コア数、level 1 → 2、
 #      level 2 → 1、level 3 → 0（計算が箱の外で走り、箱の側は接続
 #      1本だけの委嘱を、箱の中の上限で一律に止めないための区分）。
-#      状態ファイルが無い・壊れている・鮮度切れ（更新から
+#      状態ファイルが無い・壊れている・level か updated_at が無い・updated_at が読めない・鮮度切れ（更新から
 #      GATE_STATE_STALE_SEC 秒、既定600秒を超えた）の場合は「段階
 #      不明」として非核を拒否する（fail-closed）。見張りが止まると
 #      段階は古くなるため、鮮度を見ずに古い level を信じ続けない
@@ -105,7 +105,8 @@
 #       実行が終わったら release を必ず呼ぶ。--pid には実行本体の PID を
 #       渡すこと（既定の親 PID は、ラッパーが即座に抜ける形や常駐プロセス
 #       から呼ぶ形では実態とずれる。SKILL.md の使い方を参照）。
-#   concurrency_gate.py release --key <作業キー>
+#   concurrency_gate.py release --key <作業キー> [--run-id <acquire の run_id>] [--pid <PID>]
+#       --run-id の指定を基本とする。無指定で同じキーのスロットが複数ある時は解放しない（ambiguous）。
 #   concurrency_gate.py tiercheck --tier <1|2|3> [--qkey <待ちのキー>]
 #       [--deadline <ISO時刻>]
 #       停止フラグ・停止スイッチと上位区分の待ちだけを見る判定。
@@ -159,7 +160,7 @@
 # ホールド状態ファイル（surge_hold_auto.json）の「読む→直す→書く」も
 # flock で直列化し、一時ファイル名はプロセスごとに一意にする（複数の
 # ジョブが同時に始まる時に、初回観測時刻などの記録が競合で失われる
-# 窓を塞ぐため）。
+# 窓を塞ぐため）。release は --run-id で1件だけを消す（キーだけの指定で全件を消さない）。
 # 時刻の読み：タイムゾーンを持たない時刻文字列（締め・until 等）は、
 # 設定したタイムゾーン（CONGESTION_TZ、既定はホストのローカル時刻）
 # の時刻として読む。ゲートと開始時チェックで読みをそろえること
@@ -259,21 +260,29 @@ def log_gate(rec):
 
 
 def congestion_level():
-    """(level, 状態の説明) を返す。読めない・鮮度切れの時は level=None。"""
+    """(level, 状態の説明) を返す。読めない・level か updated_at が無い・
+    updated_at が読めない・鮮度切れの時は level=None（段階不明。呼び出し
+    側は非核を拒否する＝fail-closed）。鮮度を確かめられない状態の level
+    を信じない。"""
     try:
         with open(CONGESTION_STATE, encoding="utf-8") as f:
             st = json.load(f)
-        level = int(st.get("level") or 0)
     except Exception:
         return None, "状態ファイルが読めない"
+    if not isinstance(st, dict):
+        return None, "状態ファイルの形式が違う"
+    level = st.get("level")
+    if not isinstance(level, int) or isinstance(level, bool) or level not in CAPS:
+        return None, "状態ファイルに level が無い・読めない"
     upd = st.get("updated_at")
-    if upd:
-        try:
-            age = (now_local() - _parse_ts(upd)).total_seconds()
-            if age > STATE_STALE_SEC:
-                return None, f"状態が鮮度切れ（更新から {int(age)} 秒、見張り停止の疑い）"
-        except Exception:
-            pass
+    if not upd:
+        return None, "状態ファイルに updated_at が無い（鮮度を確かめられない）"
+    try:
+        age = (now_local() - _parse_ts(upd)).total_seconds()
+    except Exception:
+        return None, "状態ファイルの updated_at が読めない（鮮度を確かめられない）"
+    if age > STATE_STALE_SEC:
+        return None, f"状態が鮮度切れ（更新から {int(age)} 秒、見張り停止の疑い）"
     return level, "ok"
 
 
@@ -358,8 +367,40 @@ def slot_lock():
 
 # ---------------------------------------------------------------- 待ち列
 
+def _key_fname(key):
+    """キーからファイル名を作る。読める形の部分は人が眺めるためだけの
+    もので、一意性は元のキーの SHA256 の先頭12桁が担う（スロットと
+    同じ方式。置き換えだけだと a/b と a_b が同じ名前になる）。"""
+    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in key)[:64]
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
+    return f"{safe}-{digest}.json"
+
+
+def _legacy_fname(key):
+    """旧版のファイル名（移行の間の後始末にだけ使う）。"""
+    return "".join(c if c.isalnum() or c in "-_" else "_" for c in key) + ".json"
+
+
+def _remove_legacy(dirpath, key):
+    """旧版の名前のファイルが、中身のキーまで一致する時だけ消す（同じ
+    旧名を持つ別キーのものは消さない）。"""
+    path = os.path.join(dirpath, _legacy_fname(key))
+    try:
+        with open(path, encoding="utf-8") as f:
+            if json.load(f).get("key") == key:
+                os.remove(path)
+                return True
+    except Exception:
+        pass
+    return False
+
+
 def _queue_fname(qkey):
-    return "".join(c if c.isalnum() or c in "-_" else "_" for c in qkey) + ".json"
+    return _key_fname(qkey)
+
+
+def _gov_fname(key):
+    return _key_fname(key)
 
 
 def prune_queue():
@@ -408,6 +449,7 @@ def higher_wait(tier, exclude_qkey=None):
 def enqueue_wait(qkey, tier, deadline=None, ttl_min=None):
     """待ち列へ登録する（同じキーは上書きで更新）。失効は deadline 優先。"""
     os.makedirs(QUEUE_DIR, exist_ok=True)
+    _remove_legacy(QUEUE_DIR, qkey)
     at = now_local()
     if deadline:
         exp = _parse_ts(deadline)
@@ -433,6 +475,8 @@ def dequeue_wait(qkey):
             os.remove(path)
         except OSError:
             existed = False
+    if _remove_legacy(QUEUE_DIR, qkey):
+        existed = True
     return existed
 
 
@@ -584,10 +628,6 @@ def _deadline_within(deadline, sec):
     except Exception:
         return False
     return (dl - now_local()).total_seconds() <= sec
-
-
-def _gov_fname(key):
-    return "".join(c if c.isalnum() or c in "-_" else "_" for c in key) + ".json"
 
 
 def governance_registered(key, qkey=None):
@@ -770,6 +810,7 @@ def cmd_acquire(args):
                 json.dump(slot, f, ensure_ascii=False)
             os.replace(tmp, os.path.join(SLOTS_DIR, fname))
             out["slot"] = fname
+            out["run_id"] = run_id
             if not eff_core and args.tier is not None:
                 out["dequeued"] = dequeue_wait(qkey)
         elif (not eff_core and args.tier is not None
@@ -786,16 +827,42 @@ def cmd_acquire(args):
 
 
 def cmd_release(args):
-    removed = 0
-    for path in _slot_files():
-        slot = _read_slot(path)
-        if slot is not None and slot.get("key") == args.key:
-            try:
-                os.remove(path)
-                removed += 1
-            except OSError:
-                pass
-    out = {"action": "release", "key": args.key, "released": removed > 0, "count": removed}
+    """スロットの解放。--run-id があればその1件だけを、--pid があれば
+    そのキーとその PID のものだけを消す。どちらも無い時は、そのキーの
+    スロットが1件だけの時に限って消す。2件以上ある時は、どれが自分の
+    ものか決められないため消さず、ambiguous を返す（消し過ぎると上限を
+    超えて通る。消さなかった分は、実行本体の終了後に PID の掃除で
+    除かれる）。数え直しと消去は acquire と同じロックの中で行う。"""
+    lock_fd = slot_lock()
+    try:
+        mine = []
+        for path in _slot_files():
+            slot = _read_slot(path)
+            if slot is None or slot.get("key") != args.key:
+                continue
+            if args.run_id and slot.get("run_id") != args.run_id:
+                continue
+            if args.pid and int(slot.get("pid") or 0) != args.pid:
+                continue
+            mine.append(path)
+        ambiguous = (not args.run_id and not args.pid and len(mine) > 1)
+        removed = 0
+        if not ambiguous:
+            for path in mine:
+                try:
+                    os.remove(path)
+                    removed += 1
+                except OSError:
+                    pass
+    finally:
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        os.close(lock_fd)
+    out = {"action": "release", "key": args.key, "run_id": args.run_id,
+           "pid": args.pid, "released": removed > 0, "count": removed,
+           "ambiguous": ambiguous}
+    if ambiguous:
+        out["note"] = ("同じキーのスロットが複数あるため解放しなかった。"
+                       "--run-id（acquire の出力）で解放すること")
     log_gate(out)
     print(json.dumps(out, ensure_ascii=False))
     return 0
@@ -1026,6 +1093,7 @@ def cmd_resumecheck(args):
 
 def cmd_govern(args):
     os.makedirs(GOV_DIR, exist_ok=True)
+    _remove_legacy(GOV_DIR, args.key)
     at = now_local()
     ttl = args.ttl_min if args.ttl_min is not None else GOV_DEFAULT_TTL_MIN
     ent = {"key": args.key,
@@ -1050,6 +1118,8 @@ def cmd_ungovern(args):
             os.remove(path)
         except OSError:
             existed = False
+    if _remove_legacy(GOV_DIR, args.key):
+        existed = True
     out = {"action": "ungovern", "key": args.key, "removed": existed}
     log_gate(out)
     print(json.dumps(out, ensure_ascii=False))
@@ -1142,6 +1212,8 @@ def main():
             p.add_argument("--ttl-min", type=float, default=None)
     p = sub.add_parser("release")
     p.add_argument("--key", required=True)
+    p.add_argument("--run-id", default=None)
+    p.add_argument("--pid", type=int, default=None)
     p = sub.add_parser("tiercheck")
     p.add_argument("--tier", type=int, choices=[1, 2, 3], required=True)
     p.add_argument("--qkey", default=None)

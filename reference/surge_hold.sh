@@ -19,17 +19,24 @@
 #   resumecheck で判定してから使うこと。
 # 置き場： 環境変数 GATE_SURGE_HOLD、無ければ CONGESTION_STATE_DIR、
 #   無ければこの台本のあるフォルダの congestion-state/SURGE_HOLD。
+# 時刻： 1行目の時刻は CONGESTION_TZ（無ければローカル）で書く記録用である。
+#   ゲートの判定は、ファイルの更新時刻（手動ホールドでは初回観測時刻）で
+#   行う。on-manual の時刻に時差を付けない時は、ゲートが CONGESTION_TZ の
+#   時刻として読む。
 set -eu
+# 時刻印は CONGESTION_TZ があればそのタイムゾーン、無ければローカルで書く
+# （見張り・ゲート・db_marker.sh と同じ決め方）
+tzdate() { if [ -n "${CONGESTION_TZ:-}" ]; then TZ="$CONGESTION_TZ" date "$@"; else date "$@"; fi; }
 FLAG="${GATE_SURGE_HOLD:-${CONGESTION_STATE_DIR:-$(dirname "$0")/congestion-state}/SURGE_HOLD}"
 case "${1:-status}" in
   on)
     mkdir -p "$(dirname "$FLAG")"
-    { date --iso-8601=seconds; printf '%s\n' "${2:-理由の記載なし}"; } > "$FLAG"
+    { tzdate --iso-8601=seconds; printf '%s\n' "${2:-理由の記載なし}"; } > "$FLAG"
     echo "SURGE_HOLD を置いた（自動解除の対象）: $FLAG"
     ;;
   on-manual)
     mkdir -p "$(dirname "$FLAG")"
-    { date --iso-8601=seconds; printf 'release: manual until %s\n' "${2:?手動ホールドの終了時刻（ISO）が必要}"; printf '%s\n' "${3:-理由の記載なし}"; } > "$FLAG"
+    { tzdate --iso-8601=seconds; printf 'release: manual until %s\n' "${2:?手動ホールドの終了時刻（ISO）が必要}"; printf '%s\n' "${3:-理由の記載なし}"; } > "$FLAG"
     echo "SURGE_HOLD を手動ホールドとして置いた（最長2時間で打ち切り）: $FLAG"
     ;;
   off)
