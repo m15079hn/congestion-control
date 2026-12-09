@@ -92,11 +92,11 @@ A report on one day of live operation after the incident, the request we make of
 
 ## 収録物
 
-- SKILL.md — スキルの正本文書。設計、信号と段階判定、閾値の較正、ゲートの使い方と終了コード、導入手順、環境変数、運用の注意、よくある問い。
-- reference/ — 参照実装。見張り（congestion_watch.py）とゲート（concurrency_gate.py）、重い定期ジョブの開始時チェック（start_check.sh）、核リストの雛形（core_keys.example.txt）、マーカーと停止フラグのヘルパー、ブリーフとログの作例。
-- BACKTEST.md — バックテストの方法と結果、測れなかった範囲。
-- REVIEW.md — ペルソナレビューの記録（初回導入者、並行稼働の運用者、慎重な利用者）と、指摘への反映。
-- FIELD_REPORT.md — 運用の1日の実地報告と基盤側への要請、事故の前後1か月の経緯（日付は相対表記のみ）。
+- [SKILL.md](SKILL.md) — スキルの正本文書。設計、信号と段階判定、閾値の較正、ゲートの使い方と終了コード、導入手順、環境変数、運用の注意、よくある問い。
+- [reference/](reference/) — 参照実装。見張り（`congestion_watch.py`）とゲート（`concurrency_gate.py`）、重い定期ジョブの開始時チェック（`start_check.sh`）、核リストの雛形（`core_keys.example.txt`）、マーカーと停止フラグのヘルパー、ブリーフとログの作例。
+- [BACKTEST.md](BACKTEST.md) — バックテストの方法と結果、測れなかった範囲。
+- [REVIEW.md](REVIEW.md) — ペルソナレビューの記録（初回導入者、並行稼働の運用者、慎重な利用者）と、指摘への反映。
+- [FIELD_REPORT.md](FIELD_REPORT.md) — 運用の1日の実地報告と基盤側への要請、事故の前後1か月の経緯（日付は相対表記のみ）。
 
 ## Using it as a Muse skill
 
@@ -115,6 +115,40 @@ Rollout, in outline:
 2. 影運用で平常日の信号の分布を観察し、閾値を自分の環境に合わせて較正する。
 3. 投入の集約点（サブエージェントの投入口、重いジョブの起動口）にゲートを接続する。核リストは最初は小さく保つ。
 4. 段階に応じた各チーム・各ワーカーの作法（新規投入の見合わせ、一時停止の候補、再開の条件）を文書化し、停止フラグの置き場と併せて周知する。
+
+## Quick start (smoke test, about five minutes)
+
+Linux only (the watcher reads `/proc`), Python 3.9 or later, GNU `date`. Run from the repository root. Everything is written to a throwaway folder; nothing touches your real state.
+
+```sh
+export CONGESTION_STATE_DIR="$(mktemp -d)/state" HOOK_LOG_DIR="$(mktemp -d)"
+mkdir -p "$CONGESTION_STATE_DIR"
+python3 reference/congestion_watch.py && cat "$CONGESTION_STATE_DIR/congestion_brief.md"
+python3 reference/concurrency_gate.py check --key smoke; echo "exit=$?"
+sh reference/surge_hold.sh on "smoke test"
+python3 reference/concurrency_gate.py check --key smoke --tier 3; echo "exit=$?"
+sh reference/surge_hold.sh off
+bash reference/start_check.sh --key smoke; echo "exit=$?"
+```
+
+Expected on an idle host: the brief shows level 0 and "warming up" (the watcher needs about an hour of logs before its level means anything); the first `check` exits 0; with the stop flag in place, a tier-3 `check` exits 3 with the reason in its JSON; `start_check.sh` exits 0. A busy host may legitimately show level 1 or more. This only proves the pieces are wired together. Real use starts with shadow mode (see SKILL.md, "Rollout").
+
+## クイックスタート（動作確認、5分程度）
+
+Linux 専用（見張りが `/proc` を読む）で、Python 3.9 以上と GNU の `date` が要る。リポジトリの最上位で実行する。書き込みは全て使い捨てのフォルダに行い、実運用の状態には触れない。
+
+```sh
+export CONGESTION_STATE_DIR="$(mktemp -d)/state" HOOK_LOG_DIR="$(mktemp -d)"
+mkdir -p "$CONGESTION_STATE_DIR"
+python3 reference/congestion_watch.py && cat "$CONGESTION_STATE_DIR/congestion_brief.md"
+python3 reference/concurrency_gate.py check --key smoke; echo "exit=$?"
+sh reference/surge_hold.sh on "smoke test"
+python3 reference/concurrency_gate.py check --key smoke --tier 3; echo "exit=$?"
+sh reference/surge_hold.sh off
+bash reference/start_check.sh --key smoke; echo "exit=$?"
+```
+
+アイドルのホストでの期待値は次のとおり。ブリーフは level 0 で「温まり中」と出る（見張りの段階が意味を持つまで、約1時間分のログが要る）。最初の `check` は終了コード 0 になる。停止フラグを置いた状態では、第3区分の `check` が終了コード 3 になり、理由が JSON に出る。`start_check.sh` は終了コード 0 になる。負荷の高いホストでは、level 1 以上が出ても誤りではない。この手順で確かめられるのは部品のつながりだけである。実際の導入は、影運用から始める（SKILL.md「導入手順」）。
 
 ## Who this is for — and who it is not for
 
