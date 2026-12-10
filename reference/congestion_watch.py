@@ -87,6 +87,9 @@
 #   SAMPLER_HOOK_ID       S5 で見る資源見張り自身の ID
 #   BROWSER_PROC          S4 で数えるブラウザのプロセス名（部分一致。既定 chrome）
 #   CONGESTION_TZ         時刻の基準（IANA名。既定はホストのローカル時刻）
+#   GATE_CAP_L0           level 0 の上限 N0（ゲートと共通。未指定ならコア数）
+#   GATE_STATE_STALE_SEC  前回実行からの間隔がこれ（秒）を超えたら持続
+#                         条件を数え直す基準（ゲートの鮮度上限と共通）
 #   MARKER_DB_PATH        S6 マーカーの置き場（既定は状態フォルダ）
 #   GATE_SURGE_HOLD       停止フラグの置き場（既定は状態フォルダの SURGE_HOLD。
 #                         ゲート・開始時チェック・surge_hold.sh と同じ値を渡すこと）
@@ -98,7 +101,7 @@
 # 状態：状態フォルダの congestion_state.json
 #   実行ログのバイトオフセットと、10分バケット集計（直近25時間）を保持する。
 #   初回実行時はオフセットを現在位置に初期化し、集計はそこから温まる
-#   （過去分の遡及集計はしない。判定が安定するまで約1時間を要する）。
+#   （過去分の遡及集計はしない。判定が安定するまで最長の集計窓（約1時間）を要する）。
 # 記録：状態フォルダの congestion.log（JSONL、1実行1行）
 
 import argparse
@@ -145,6 +148,28 @@ LIFT_NOTICE = os.environ.get(
     "CONGESTION_LIFT_NOTICE",
     os.path.join(STATE_DIR, "surge_hold_lift_notice.jsonl"))
 CORES = max(1, os.cpu_count() or 4)
+
+
+def _cap_l0():
+    """level 0 の上限 N0（ゲートと共通。環境変数 GATE_CAP_L0、未指定ならコア数）。"""
+    raw = os.environ.get("GATE_CAP_L0", "")
+    try:
+        n = int(raw or 0)
+    except ValueError:
+        print(f"警告: GATE_CAP_L0 の値 {raw!r} が読めないためコア数を使う",
+              file=sys.stderr)
+        n = 0
+    if raw and n <= 0:
+        print(f"警告: GATE_CAP_L0 の値 {raw!r} が正の整数でないためコア数を使う",
+              file=sys.stderr)
+    return n if n > 0 else CORES
+
+
+CAP_L0 = _cap_l0()
+CAPS = {0: CAP_L0, 1: max(1, CAP_L0 // 2), 2: 0, 3: 0}
+# 前回実行からの間隔がこれを超えたら、持続条件を数え直す（ゲートの
+# 鮮度上限と同じ値を使う）
+GAP_RESET_SEC = int(os.environ.get("GATE_STATE_STALE_SEC", "600"))
 RECOVERY_HOOK_ID = os.environ.get("RECOVERY_HOOK_ID", "recovery-hook")
 SAMPLER_HOOK_ID = os.environ.get("SAMPLER_HOOK_ID", "resource-sampler")
 
@@ -168,10 +193,9 @@ TH = {
     "s3_light": 0.05,
     "s3_strong": 0.15,
     "s3_escalate": 0.30,
-    # S4 ブラウザ RSS 合計（MB）。既定は物理メモリ比（light 70%／strong 90%）で
-    # 算出するため、この値は MemTotal が取れない場合のフォールバックである
-    "s4_light_mb": 4096,
-    "s4_strong_mb": 6144,
+    # S4 ブラウザ RSS 合計（MB）。物理メモリ比（light 70%／strong 90%）で
+    # 算出する。MemTotal が取れない時は S4 を判定から外し、固定の量では
+    # 判定しない
     "s4_light_frac": 0.70,
     "s4_strong_frac": 0.90,
     "s4_memavail_pct": 12, # light 以上 かつ MemAvailable がこれ未満なら strong 側
@@ -179,8 +203,8 @@ TH = {
     "s5_info_ms": 3000,
     # S0 load5（コア数連動）
     "s0_light": CORES * 2,     # コア数×2
-    "s0_strong": CORES * 3,    # 12。2回連続で strong
-    "s0_escalate": CORES * 4,  # 16。10分持続で escalate
+    "s0_strong": CORES * 3,    # コア数×3。2回連続で strong
+    "s0_escalate": CORES * 4,  # コア数×4。10分持続で escalate
     "s0_escalate_hold_sec": 600,
     # S6 DB枯渇マーカー
     "s6_escalate_30m": 3,      # 30分に3回以上で escalate（15分に1回で strong）
@@ -536,20 +560,19 @@ def evaluate(st, at_dt, chrome_mb, mem_pct, oom_now, s0=None, s6=None, load_flag
             strong.append(("s3", f"admission_failed率(30分) {s3_rate:.1%}（>={TH['s3_strong']:.0%}、n={w30['n']}）"))
         elif s3_rate >= TH["s3_light"]:
             light.append(("s3", f"admission_failed率(30分) {s3_rate:.1%}（>={TH['s3_light']:.0%}、n={w30['n']}）"))
-    # S4 ブラウザメモリ（閾値は物理メモリ比から算出。取れなければ TH の絶対値）
+    # S4 ブラウザメモリ（閾値は物理メモリ比から算出。MemTotal が取れない
+    # 時は S4 を判定から外し、固定の量では判定しない）
     if chrome_mb is not None:
         total_mb = memtotal_mb()
         if total_mb:
             s4_light = int(total_mb * TH["s4_light_frac"])
             s4_strong = int(total_mb * TH["s4_strong_frac"])
-        else:
-            s4_light, s4_strong = TH["s4_light_mb"], TH["s4_strong_mb"]
-        if chrome_mb >= s4_strong or (
-            chrome_mb >= s4_light and mem_pct is not None and mem_pct < TH["s4_memavail_pct"]
-        ):
-            strong.append(("s4", f"ブラウザ RSS 合計 {chrome_mb}MB、MemAvailable {mem_pct}%"))
-        elif chrome_mb >= s4_light:
-            light.append(("s4", f"ブラウザ RSS 合計 {chrome_mb}MB（>={s4_light}MB）"))
+            if chrome_mb >= s4_strong or (
+                chrome_mb >= s4_light and mem_pct is not None and mem_pct < TH["s4_memavail_pct"]
+            ):
+                strong.append(("s4", f"ブラウザ RSS 合計 {chrome_mb}MB、MemAvailable {mem_pct}%"))
+            elif chrome_mb >= s4_light:
+                light.append(("s4", f"ブラウザ RSS 合計 {chrome_mb}MB（>={s4_light}MB）"))
     # S0 load average（load5。持続条件は s0_context で解決済みの ok フラグで受ける）
     if s0 is not None and s0.get("load5") is not None:
         l5 = s0["load5"]
@@ -629,7 +652,7 @@ def surge_hold_label(text, auto_lift):
     until = (auto_lift or {}).get("manual_until")
     if until:
         return (f"あり（手動ホールド。{until} まで自動解除しない。"
-                "保持中は核と登録済みの統治系を除き全て止める）")
+                "保持中は非核を全て止める（統治系を含む））")
     if _MANUAL_MARK in text:
         if auto_lift is None or auto_lift.get("error"):
             return ("あり（手動ホールドの印あり。期限の判定はゲートが行うが、"
@@ -641,13 +664,14 @@ def surge_hold_label(text, auto_lift):
 
 
 def write_brief(result, level, at_dt, recovered=False, warming_up=False,
-                last_auto_lift=None, auto_lift=None):
+                last_auto_lift=None, auto_lift=None, gap_reset=False):
     os.makedirs(BRIEF_DIR, exist_ok=True)
     brief = {
         "updated_at": at_dt.isoformat(timespec="seconds"),
         "level": level,
         "level_name": LEVEL_NAMES[level],
         "recovered": recovered,
+        "gap_reset": gap_reset,
         "warming_up": warming_up,
         "last_auto_lift": last_auto_lift,
         "signals": result["signals"],
@@ -661,7 +685,7 @@ def write_brief(result, level, at_dt, recovered=False, warming_up=False,
         "recovery_note": RECOVERY_NOTE,
         "surge_hold": surge_hold_info(),
         "surge_hold_state": surge_hold_label(surge_hold_info(), auto_lift),
-        "noncore_cap": {0: CORES, 1: 2, 2: 0, 3: 0}.get(level),
+        "noncore_cap": CAPS.get(level),
         "source": "congestion_watch（資源見張り相乗り）。判定はローカル証跡のみ。",
     }
     tmp = BRIEF_JSON + ".tmp"
@@ -672,7 +696,7 @@ def write_brief(result, level, at_dt, recovered=False, warming_up=False,
     lines = ["# 基盤混雑の兆候（congestion brief）",
              "",
              f"- 更新: {brief['updated_at']}（{at_dt.strftime('%Z')}）",
-             f"- 段階: {level} ({LEVEL_NAMES[level]})" + ("／復旧" if recovered else "") + ("／温まり中（集計が安定するまで約1時間。段階を根拠に投入を増やさない）" if warming_up else ""),
+             f"- 段階: {level} ({LEVEL_NAMES[level]})" + ("／復旧" if recovered else "") + ("／前回から間隔が空いたため持続条件を数え直した" if gap_reset else "") + ("／温まり中（集計が安定するまで最長の集計窓・参照実装では約1時間。段階を根拠に投入を増やさない）" if warming_up else ""),
              "",
              "## 信号値",
              f"- 復旧イベント（wake）: 1h {result['signals']['s1_recovery_wakes_1h']}回 / 24h {result['signals']['s1_recovery_wakes_24h']}回",
@@ -790,8 +814,27 @@ def main():
         args.snapshot = True
 
     st = load_state()
+    gap_reset = False
     ingest(st)
     at_dt = now_jst()
+    # 前回実行からの間隔が鮮度上限を超えていたら（休止・停止をまたいだ）、
+    # 持続条件を数え直す。休止前の標本と復帰後の標本を「連続」と数えたり、
+    # 実経過時間だけで持続を満たしたと判定したりしない。
+    if st.get("updated_at"):
+        try:
+            gap_sec = (at_dt - datetime.fromisoformat(st["updated_at"])).total_seconds()
+        except Exception:
+            gap_sec = 0
+        if gap_sec > GAP_RESET_SEC:
+            st["s0_strong_streak"] = 0
+            st["s0_high_since"] = None
+            st["level_since"] = at_dt.isoformat(timespec="seconds")
+            st["clean_streak"] = 0
+            st["strong_streak_clean"] = 0
+            st["s4_streak"] = 0
+            st["level2_streak"] = 0
+            st["initialized_at"] = at_dt.isoformat(timespec="seconds")
+            gap_reset = True
     chrome_mb = browser_rss_mb()
     mem_pct = memavail_pct()
     oom_now = oom_kill_total()
@@ -911,11 +954,13 @@ def main():
         except Exception:
             warming = False
     write_brief(result, level, at_dt, recovered=recovered, warming_up=warming,
-                last_auto_lift=st.get("last_auto_lift"), auto_lift=auto_lift)
+                last_auto_lift=st.get("last_auto_lift"), auto_lift=auto_lift,
+                gap_reset=gap_reset)
 
     append_log({
         "ts": at_dt.isoformat(timespec="seconds"),
         "level": level, "raw_level": raw, "prev_level": prev_level,
+        "gap_reset": gap_reset,
         "signals": result["signals"],
         "conditions": {"light": [m for _, m in result["light"]],
                        "strong": [m for _, m in result["strong"]],

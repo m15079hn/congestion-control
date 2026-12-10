@@ -41,7 +41,8 @@
 #        「追加で」止める。段階の上限そのものは、ホールドの有無に
 #        かかわらず常に効く（ホールドがある時だけ上限が外れると、
 #        止めたはずの場面で無制限に通る逆転が起きる）：
-#        ・負荷の区分が remote のもの: 通す（段階ごとの上限は下記）。
+#        ・負荷の区分が remote のもの: 通す（箱の中の段階では
+#          止めない。下記）。
 #        ・第1区分と、締めまで2時間以内の第2区分: ホールドの分岐では
 #          許可で返さず、通常の判定（段階の上限・上位区分の待ち）へ
 #          進める。
@@ -57,13 +58,17 @@
 #      要する。以後は再設置が連続するたびに倍にし、上限は120分。
 #      間隔が空いた再設置では既定の30分へ戻る。
 #   4. 混雑の段階（congestion_state.json の level）ごとの上限：
-#      通常の区分は level 0 → コア数、level 1 → 2、level 2 → 0、
+#      通常の区分は level 0 → N0（環境変数 GATE_CAP_L0、未指定なら
+#      コア数）、level 1 → N0 の半分（切り捨て、最低1）、level 2 → 0、
 #      level 3 → 0。level 3 は全拒否に加えて運用者へのエスカレーション
 #      が要る段階であり、拒否された仕事の再開は resumecheck が通る
 #      まで行わない（キューの凍結）。
-#      remote 区分の上限は level 0 → コア数、level 1 → 2、
-#      level 2 → 1、level 3 → 0（計算が箱の外で走り、箱の側は接続
-#      1本だけの委嘱を、箱の中の上限で一律に止めないための区分）。
+#      remote 区分は箱の中の段階では止めない。止めるのは停止
+#      スイッチと手動ホールドの時だけであり、本数の上限は委嘱先の
+#      提供元の同時実行の上限（環境変数 GATE_REMOTE_CAP、未指定なら
+#      上限なし）に従う。remote のスロットは箱の中の非核の使用数に
+#      数えない（計算が箱の外で走り、箱の側は接続1本だけの委嘱を、
+#      箱の中の混雑で巻き添えに止めないための区分）。
 #      状態ファイルが無い・壊れている・level か updated_at が無い・updated_at が読めない・鮮度切れ（更新から
 #      GATE_STATE_STALE_SEC 秒、既定600秒を超えた）の場合は「段階
 #      不明」として非核を拒否する（fail-closed）。見張りが止まると
@@ -72,8 +77,9 @@
 #
 # 負荷の区分（--load-class remote|local|heavy）：
 #   remote: 計算が箱の外（外部の実行基盤や相手先）で走り、箱の側は
-#           接続（SSH・HTTP）だけのもの。停止フラグ（手動ホールドを
-#           除く）を通し、段階ごとの上限は remote 用の表に従う。
+#           接続（SSH・HTTP）だけのもの。箱の中の段階では止めず、
+#           止めるのは停止スイッチと手動ホールドの時だけ。本数の
+#           上限は GATE_REMOTE_CAP（未指定なら上限なし）に従う。
 #   local : 箱の中で計算が走るもの（既定。従来どおりの上限）。
 #   heavy : 重い部類。停止フラグ保持中の素通しの対象外とする。
 #
@@ -81,12 +87,18 @@
 #   第1区分＝利用者が随時依頼したタスク、第2区分＝期限のある納品物、
 #   第3区分＝裏で回るだけの継続生産・定期の重い処理。
 #   上位区分（番号の小さい区分）の待ちが待ち列にある間は、スロットが
-#   空いていても下位区分を通さない。拒否された acquire は待ち列へ
+#   空いていても下位区分を通さない。remote の待ちは remote 同士でのみ
+#   数え、箱の中の仕事を塞がない。拒否された acquire は待ち列へ
 #   自動で登録され（待ちの同一性は --qkey、省略時は --key）、許可
 #   された acquire は自分の待ち登録を自動で解除する。待ちの失効は
 #   --deadline（締めの時刻）優先、無ければ既定の TTL
 #   （QUEUE_DEFAULT_TTL_MIN、既定30分）であり、締めを過ぎた待ちが
-#   下位を塞ぎ続けることはない。check は判定だけで、待ち登録は
+#   下位を塞ぎ続けることはない。待機するプロセスの PID を専用の
+#   指定で記録した待ち（acquire の --wait-pid、enqueue の --pid）は、
+#   そのプロセスが死んだ時点で、TTL を待たずに失効させる。acquire の
+#   --pid（実行本体の PID）は待ちの生存確認には使わない（拒否された
+#   呼び出し元は標準ではその場で終了するため、待ちまで消えてしまう）。
+#   check は判定だけで、待ち登録は
 #   しない。核と統治系は区分の対象外であり、待ち列にも入れない。
 #   tiercheck は停止フラグ・停止スイッチと上位区分の待ちだけを見る
 #   判定（level・上限は見ない）で、定期ジョブの開始時チェックが
@@ -101,6 +113,7 @@
 #       （読み取り専用ではない）。
 #   concurrency_gate.py acquire --key <作業キー> [check と同じ印]
 #       [--pid <実行本体のPID>] [--ttl-min <待ちの TTL（分）>]
+#       [--wait-pid <待機するプロセスのPID>]
 #       許可ならスロットを取り（gate_slots/ に記録）、0 で返る。拒否なら 3。
 #       実行が終わったら release を必ず呼ぶ。--pid には実行本体の PID を
 #       渡すこと（既定の親 PID は、ラッパーが即座に抜ける形や常駐プロセス
@@ -112,7 +125,9 @@
 #       停止フラグ・停止スイッチと上位区分の待ちだけを見る判定。
 #       0=開始してよい / 3=待つ。
 #   concurrency_gate.py enqueue --key <待ちのキー> --tier <1|2|3>
-#       [--deadline <ISO時刻>] [--ttl-min <分>]   待ち列へ登録する。
+#       [--deadline <ISO時刻>] [--ttl-min <分>]
+#       [--pid <待機するプロセスのPID>] [--load-class <remote|local|heavy>]
+#       待ち列へ登録する。
 #   concurrency_gate.py dequeue --key <待ちのキー>   待ち列から外す。
 #   concurrency_gate.py queuestatus   待ち列の区分ごとの件数と中身。
 #   concurrency_gate.py status
@@ -210,10 +225,45 @@ GOV_DIR = os.environ.get("GATE_GOVERNANCE_DIR", os.path.join(STATE_DIR, "gate_go
 HOLD_STATE = os.environ.get("GATE_HOLD_STATE", os.path.join(STATE_DIR, "surge_hold_auto.json"))
 EVENT_LOG = os.environ.get("GATE_EVENT_LOG", os.path.join(STATE_DIR, "gate_events.jsonl"))
 CORES = max(1, os.cpu_count() or 4)
-# ---- 上限の表（設定値。既定値の根拠は開発側環境の実測：level 0 では
-# コア数と同じ本数までが安定域だった。コア数連動を既定とする） ----
-CAPS = {0: CORES, 1: 2, 2: 0, 3: 0}
-REMOTE_CAPS = {0: CORES, 1: 2, 2: 1, 3: 0}
+# ---- 上限の表（設定値。level 0 の上限 N0 は導入先で安定と実測した
+# 本数であり、環境変数 GATE_CAP_L0 で渡す。既定値の根拠は開発側環境
+# の実測：level 0 ではコア数と同じ本数までが安定域だったため、未指定
+# ならコア数を使う。level 1 は N0 の半分（切り捨て、最低1）） ----
+def _cap_l0():
+    raw = os.environ.get("GATE_CAP_L0", "")
+    try:
+        n = int(raw or 0)
+    except ValueError:
+        print(f"警告: GATE_CAP_L0 の値 {raw!r} が読めないためコア数を使う",
+              file=sys.stderr)
+        n = 0
+    if raw and n <= 0:
+        print(f"警告: GATE_CAP_L0 の値 {raw!r} が正の整数でないためコア数を使う",
+              file=sys.stderr)
+    return n if n > 0 else CORES
+
+
+CAP_L0 = _cap_l0()
+CAPS = {0: CAP_L0, 1: max(1, CAP_L0 // 2), 2: 0, 3: 0}
+
+
+# remote 区分の本数の上限 R（委嘱先の提供元が公表する同時実行の上限）。
+# 環境変数 GATE_REMOTE_CAP で渡す。未指定・不正なら上限を置かない。
+def _remote_cap():
+    raw = os.environ.get("GATE_REMOTE_CAP", "")
+    try:
+        n = int(raw or 0)
+    except ValueError:
+        print(f"警告: GATE_REMOTE_CAP の値 {raw!r} が読めないため上限なしとして扱う",
+              file=sys.stderr)
+        n = 0
+    if raw and n <= 0:
+        print(f"警告: GATE_REMOTE_CAP の値 {raw!r} が正の整数でないため上限なしとして扱う",
+              file=sys.stderr)
+    return n if n > 0 else None
+
+
+REMOTE_CAP = _remote_cap()
 STATE_STALE_SEC = int(os.environ.get("GATE_STATE_STALE_SEC", "600"))
 SLOT_MAX_AGE_SEC = int(os.environ.get("GATE_SLOT_MAX_AGE_SEC", str(6 * 3600)))
 QUEUE_DEFAULT_TTL_MIN = float(os.environ.get("GATE_QUEUE_TTL_MIN", "30"))
@@ -415,6 +465,18 @@ def prune_queue():
         try:
             with open(path, encoding="utf-8") as f:
                 ent = json.load(f)
+            pid = ent.get("pid")
+            if pid:
+                # 依頼したプロセスが死んだ待ちは、TTL を待たずに失効
+                try:
+                    os.kill(int(pid), 0)
+                except ProcessLookupError:
+                    os.remove(path)
+                    log_gate({"action": "sweep_queue", "key": ent.get("key"),
+                              "reason": "待ちの PID が死んでいる"})
+                    continue
+                except (PermissionError, OSError, ValueError):
+                    pass
             exp = _parse_ts(ent["expires_at"])
             if exp > now_local() and int(ent.get("tier") or 0) in (1, 2, 3):
                 live.append(ent)
@@ -434,19 +496,22 @@ def queue_counts(entries=None):
     return counts
 
 
-def higher_wait(tier, exclude_qkey=None):
-    """自分より上位（番号の小さい）区分の待ちを (件数, 最上位の区分) で返す。"""
+def higher_wait(tier, exclude_qkey=None, remote=False):
+    """自分より上位（番号の小さい）区分の待ちを (件数, 最上位の区分) で返す。
+    remote の待ちは remote 同士でのみ数え、箱の中の待ちは箱の中同士で
+    数える（箱の外の上限待ちが、箱の中の仕事を塞がない）。"""
     if tier is None:
         return 0, None
     hits = [e for e in prune_queue()
             if isinstance(e.get("tier"), int) and e["tier"] < tier
-            and e.get("key") != exclude_qkey]
+            and e.get("key") != exclude_qkey
+            and (e.get("load_class") == "remote") == remote]
     if not hits:
         return 0, None
     return len(hits), min(e["tier"] for e in hits)
 
 
-def enqueue_wait(qkey, tier, deadline=None, ttl_min=None):
+def enqueue_wait(qkey, tier, deadline=None, ttl_min=None, pid=None, load_class=None):
     """待ち列へ登録する（同じキーは上書きで更新）。失効は deadline 優先。"""
     os.makedirs(QUEUE_DIR, exist_ok=True)
     _remove_legacy(QUEUE_DIR, qkey)
@@ -459,6 +524,9 @@ def enqueue_wait(qkey, tier, deadline=None, ttl_min=None):
     ent = {"key": qkey, "tier": tier,
            "enqueued_at": at.isoformat(timespec="seconds"),
            "expires_at": exp.isoformat(timespec="seconds")}
+    if pid:
+        ent["pid"] = int(pid)
+    ent["load_class"] = load_class or "local"
     path = os.path.join(QUEUE_DIR, _queue_fname(qkey))
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -681,7 +749,8 @@ def evaluate_gate(core=False, key="", tier=None, qkey=None, load_class=None,
     判定順序はファイル冒頭のコメントが正本。"""
     level, level_note = congestion_level()
     slots = prune_slots()
-    used = sum(1 for s in slots if not s.get("core") and not s.get("governance"))
+    used = sum(1 for s in slots if not s.get("core") and not s.get("governance")
+               and s.get("load_class") != "remote")
     used_remote = sum(1 for s in slots
                       if not s.get("core") and not s.get("governance")
                       and s.get("load_class") == "remote")
@@ -712,6 +781,29 @@ def evaluate_gate(core=False, key="", tier=None, qkey=None, load_class=None,
         return True, "統治系（登録済み）は level 3 以外では通す", level, None, used, extra
     if os.path.exists(STOP_SWITCH):
         return False, "停止スイッチ（GLOBAL_STOP）がある", level, 0, used, extra
+    if load_class == "remote":
+        # remote は箱の中の段階では止めない。段階が不明（見張りの停止・
+        # 状態の鮮度切れ）の時も、箱の中の事情では止めない。止めるのは
+        # 停止スイッチ（上で判定済み）と手動ホールドだけであり、本数の
+        # 上限は提供元の同時実行の上限（GATE_REMOTE_CAP）に従う。
+        # 上限がある時は、remote 同士で上位区分の待ちを効かせる。
+        if manual_active:
+            return (False,
+                    f"SURGE_HOLD が手動ホールドとして置かれている（manual until {manual_until.isoformat(timespec='seconds')}）",
+                    level, 0, used, extra)
+        if REMOTE_CAP is not None and tier is not None:
+            n, top = higher_wait(tier, exclude_qkey=qkey, remote=True)
+            if n:
+                return (False,
+                        f"上位区分（第{top}区分）の remote の待ちが {n} 件あるため、第{tier}区分は開始しない",
+                        level, REMOTE_CAP, used, extra)
+        if REMOTE_CAP is not None and used_remote >= REMOTE_CAP:
+            return (False,
+                    f"remote 区分の上限 {REMOTE_CAP}（提供元の同時実行の上限）に達している（使用中 {used_remote}）",
+                    level, REMOTE_CAP, used, extra)
+        return (True,
+                f"remote 区分は箱の中の段階では止めない（提供元の上限 {REMOTE_CAP if REMOTE_CAP is not None else 'なし'}、使用中 {used_remote}）",
+                level, REMOTE_CAP, used, extra)
     if level is None:
         return False, f"混雑の段階が不明（{level_note}）。安全側に倒して拒否", level, 0, used, extra
     if hold_exists:
@@ -720,21 +812,7 @@ def evaluate_gate(core=False, key="", tier=None, qkey=None, load_class=None,
                     f"SURGE_HOLD が手動ホールドとして置かれている（manual until {manual_until.isoformat(timespec='seconds')}）",
                     level, 0, used, extra)
         # 自動解除の対象のホールド：保持中でも区分によって通す
-        if load_class == "remote":
-            cap = REMOTE_CAPS.get(level, 0)
-            if level >= 3:
-                return False, "remote 区分でも level 3 では止める", level, cap, used, extra
-            # 上位区分の待ちは、ホールドが無い時の remote 判定と同じに
-            # 見る（保持中だけ待ちを見ない小さな逆転を作らない）
-            if tier is not None:
-                n, top = higher_wait(tier, exclude_qkey=qkey)
-                if n:
-                    return False, f"上位区分（第{top}区分）の待ちが {n} 件あるため、第{tier}区分は開始しない", level, cap, used, extra
-            if used_remote >= cap:
-                return False, f"remote 区分の上限 {cap} に達している（使用中 {used_remote}）", level, cap, used, extra
-            return (True,
-                    f"remote 区分は SURGE_HOLD を通す（level {level} の上限 {cap} の内側、使用中 {used_remote}）",
-                    level, cap, used, extra)
+        # （remote は上の早期分岐で判定済み）
         if load_class == "heavy":
             return False, "heavy 区分は SURGE_HOLD の保持中は通さない", level, 0, used, extra
         if tier == 2:
@@ -748,15 +826,6 @@ def evaluate_gate(core=False, key="", tier=None, qkey=None, load_class=None,
         # （ホールドが無い時より緩くなる）を防ぐためであり、通し分け
         # の対象であることは追加情報へ残す。
         extra["hold_pass_through"] = True
-    if load_class == "remote":
-        cap = REMOTE_CAPS.get(level, 0)
-        if tier is not None:
-            n, top = higher_wait(tier, exclude_qkey=qkey)
-            if n:
-                return False, f"上位区分（第{top}区分）の待ちが {n} 件あるため、第{tier}区分は開始しない", level, cap, used, extra
-        if used_remote >= cap:
-            return False, f"混雑 level {level} の remote 上限 {cap} に達している（使用中 {used_remote}）", level, cap, used, extra
-        return True, f"level {level} の remote 上限 {cap} の内側（使用中 {used_remote}）", level, cap, used, extra
     cap = CAPS.get(level, 0)
     if tier is not None:
         n, top = higher_wait(tier, exclude_qkey=qkey)
@@ -817,7 +886,9 @@ def cmd_acquire(args):
               and not extra.get("unregistered_governance_claim")):
             out["queued"] = enqueue_wait(qkey, args.tier,
                                          deadline=args.deadline,
-                                         ttl_min=args.ttl_min)
+                                         ttl_min=args.ttl_min,
+                                         pid=args.wait_pid,
+                                         load_class=args.load_class)
     finally:
         fcntl.flock(lock_fd, fcntl.LOCK_UN)
         os.close(lock_fd)
@@ -907,7 +978,8 @@ def cmd_tiercheck(args):
 
 def cmd_enqueue(args):
     ent = enqueue_wait(args.key, args.tier, deadline=args.deadline,
-                       ttl_min=args.ttl_min)
+                       ttl_min=args.ttl_min, pid=args.pid,
+                       load_class=args.load_class)
     out = {"action": "enqueue", "queued": ent}
     log_gate(out)
     print(json.dumps(out, ensure_ascii=False))
@@ -939,7 +1011,7 @@ def cmd_status(args):
                     if hold_exists else None)
     out = {"level": level, "level_note": level_note,
            "cap": CAPS.get(level) if level is not None else None,
-           "remote_cap": REMOTE_CAPS.get(level) if level is not None else None,
+           "remote_cap": REMOTE_CAP,
            "surge_hold": hold_exists,
            "manual_hold": bool(manual_until and manual_until > now_local()),
            "manual_until": (manual_until.isoformat(timespec="seconds")
@@ -947,7 +1019,11 @@ def cmd_status(args):
            "stop_switch": os.path.exists(STOP_SWITCH),
            "slots": slots,
            "noncore_running": sum(1 for s in slots
-                                  if not s.get("core") and not s.get("governance")),
+                                  if not s.get("core") and not s.get("governance")
+                                  and s.get("load_class") != "remote"),
+           "remote_running": sum(1 for s in slots
+                                 if not s.get("core") and not s.get("governance")
+                                 and s.get("load_class") == "remote"),
            "queue_counts": {str(k): v for k, v in queue_counts(entries).items()},
            "queue": entries}
     print(json.dumps(out, ensure_ascii=False, indent=1))
@@ -1034,8 +1110,8 @@ def resume_check(ignore_hold=False, window_min=30):
     if len(last3) < 3:
         mem_reasons.append(f"MemAvailable の標本が {len(last3)} 件しかない（直近3標本で判定）")
     else:
-        if (at - last3[-1]["_ts"]).total_seconds() > 600:
-            mem_reasons.append("MemAvailable の直近の標本が10分より古い")
+        if (at - last3[-1]["_ts"]).total_seconds() > STATE_STALE_SEC:
+            mem_reasons.append(f"MemAvailable の直近の標本が {STATE_STALE_SEC} 秒より古い")
         for rec in last3:
             mp = (rec.get("signals") or {}).get("mem_available_pct")
             if mp is None or mp < RESUME_MEM_MIN_PCT:
@@ -1083,7 +1159,7 @@ def cmd_resumecheck(args):
                                      window_min=args.window_min or 30)
     out = {"action": "resumecheck", "resume_ok": ok, "reasons": reasons,
            **info,
-           "note": "再開しても同時2本まで、10分ごとの点検つき（SKILL.md の増強時の作法）"}
+           "note": "再開しても level 1 の上限までの範囲で、点検を付けながら再投入する（SKILL.md の増強時の作法）"}
     log_gate(out)
     print(json.dumps(out, ensure_ascii=False, indent=1))
     return 0 if ok else 3
@@ -1210,6 +1286,7 @@ def main():
         if name == "acquire":
             p.add_argument("--pid", type=int, default=None)
             p.add_argument("--ttl-min", type=float, default=None)
+            p.add_argument("--wait-pid", type=int, default=None)
     p = sub.add_parser("release")
     p.add_argument("--key", required=True)
     p.add_argument("--run-id", default=None)
@@ -1223,6 +1300,9 @@ def main():
     p.add_argument("--tier", type=int, choices=[1, 2, 3], required=True)
     p.add_argument("--deadline", default=None)
     p.add_argument("--ttl-min", type=float, default=None)
+    p.add_argument("--pid", type=int, default=None)
+    p.add_argument("--load-class", choices=["remote", "local", "heavy"],
+                   default=None)
     p = sub.add_parser("dequeue")
     p.add_argument("--key", required=True)
     sub.add_parser("queuestatus")
