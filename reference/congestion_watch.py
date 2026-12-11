@@ -46,21 +46,27 @@
 #                       ジョブの停止・時刻変更はエージェント／運用者側の操作
 #                       であり、台本からは実行しない。本モジュールは
 #                       「判定・記録・申し送り」までを行う。
-#   level 3 (escalate): 運用者の対応が要る水準。CONGESTION_ESCALATE フラグを
-#                       立て、ブリーフの先頭にその旨を明記する。運用者への
-#                       通知経路は導入側の環境に合わせて接続する（本参照実装
-#                       自身は送信しない）。
-# 復旧（段階降格の実装仕様）：現在段階を下回る生の判定（raw < level）が連続した
-#   回数で降格する。level 2 または level 3 のとき、raw < level が3回連続すると、
-#   その3回目の生の判定に応じて level 1（raw >= 1 のとき）または level 0
-#   （raw == 0 のとき）へ降格する（level 3 からも level 2 を経由せず 1 または 0 へ
-#   落ちる。level 3 のまま escalate 条件だけが消え、強い条件が継続している状態
-#   （raw == 2）が3回続いた場合も raw < level に当たるためいったん level 1 へ落ち、
-#   次標本で強い条件が続いていれば level 2 へ上がり直す。この間に level 3／
-#   CONGESTION_ESCALATE の表示が消える局面がある）。level 1 のとき、raw == 0
-#   （軽い条件の消滅）が2回連続すると level 0 へ降格し、ブリーフに復旧を記録する。
-#   一時停止したジョブの再有効化はブリーフの復帰手順に従ってエージェント／運用者側が
-#   行う（台本は触らない）。
+#   level 3 (escalate): 運用者の対応が要る水準。CONGESTION_ACTIVE に加えて
+#                       CONGESTION_ESCALATE フラグを立て、ブリーフの先頭に
+#                       その旨を明記する。個別の escalate 条件に加え、strong
+#                       （level 2）が strong_persist_escalate_sec（既定7200秒
+#                       ＝2時間）続いた場合も level 3 へ上げる（持続 escalate。
+#                       OOM kill の新規発生が light 以上と重なった場合も同様）。
+#                       運用者への通知経路は導入側の環境に合わせて接続する
+#                       （本参照実装自身は送信しない）。
+# 復旧（段階降格の実装仕様）：現在段階を下回る生の判定が連続した回数で降格する。
+#   ただし level 3 のとき raw >= 2（強い条件が継続中。持続 escalate 中を含む）なら
+#   降格の数えを進めず連続回数を 0 へ戻し、level 3 を維持する。level 2 または
+#   level 3 からの降格は raw <= 1（強い条件の消滅）が3回連続した時に限り、その
+#   3回目の生の判定に応じて level 1（raw >= 1 のとき）または level 0（raw == 0
+#   のとき）へ直接降格する（level 3 からも level 2 を経由せず 1 または 0 へ
+#   落ちる）。level が 2 未満（level 1 または 0）へ降格すると、set_flag により
+#   CONGESTION_ESCALATE だけでなく CONGESTION_ACTIVE も消え、非核の上限も 0 から
+#   N0//2（最低1。level 0 なら N0）へ開く（停止フラグ SURGE_HOLD が残っている間は
+#   その保持規則が自動解除まで継続する）。level 1 のとき、raw == 0（軽い条件の
+#   消滅）が2回連続すると level 0 へ降格し、ブリーフに復旧を記録する。一時停止した
+#   ジョブの再有効化はブリーフの復帰手順に従ってエージェント／運用者側が行う
+#   （台本は触らない）。
 #
 # 停止フラグ（SURGE_HOLD）の自動設置と自動解除：
 #   level 2 が2標本（見張りの周期が約3分なら約6分）続いたら、見張りが
@@ -889,7 +895,7 @@ def main():
         st["level_since"] = at_dt.isoformat(timespec="seconds")
         st["clean_streak"] = 0
         st["strong_streak_clean"] = 0
-    elif raw < level:
+    elif raw < level and not (level == 3 and raw >= 2):
         if level >= 2:
             st["strong_streak_clean"] = int(st.get("strong_streak_clean") or 0) + 1
             if st["strong_streak_clean"] >= 3:
