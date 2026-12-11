@@ -14,9 +14,11 @@
 #      停止フラグ（SURGE_HOLD）がある → 原則として見送り。ただし区分
 #      （START_CHECK_TIER）が渡された時は、同時実行ゲートの通し分けと
 #      同じ扱いにする：手動ホールド（release: manual until …）が有効な
-#      間は見送り、自動ホールドは第1区分と、締め
-#      （START_CHECK_DEADLINE）まで2時間以内の第2区分だけを通す
-#      （この後の level 判定には従う）。区分が無ければ見送り。
+#      間は見送り、--heavy が付いた重いジョブも自動ホールドの素通し
+#      対象外（ゲートの --load-class heavy と同じ）として見送る。
+#      それ以外の自動ホールドでは第1区分と、締め（START_CHECK_DEADLINE）
+#      まで2時間以内の第2区分だけを通す（この後の level 判定には従う）。
+#      区分が無ければ見送り。
 #   2. ブリーフが無い・読めない・level が無い・updated_at が無い・鮮度切れ
 #      → 見送り（fail-closed。見張りが止まった時に古い level を信じない）
 #   3. level が開始を許す最大（既定1、--heavy の時は0）を超える → 見送り
@@ -24,7 +26,7 @@
 #       （既定はコア数×2）以上でも見送る。load1 が無い・読めない時も
 #       見送る（fail-closed）。害は level 1 の窓でも起きるため、重い
 #       ジョブは「静かな時だけ始める」側に倒す。
-#   4. START_CHECK_GATE が指定されていれば concurrency_gate.py check を呼び（START_CHECK_TIER があれば --tier と --deadline も渡す）、
+#   4. START_CHECK_GATE が指定されていれば concurrency_gate.py check を呼び（START_CHECK_TIER があれば --tier と --deadline を、--heavy があれば --load-class heavy も渡す）、
 #      その結果（0=許可／3=拒否）に従う。ゲート自体の異常（0・3以外）は
 #      START_CHECK_GATE_ERROR（既定 skip＝見送り）に従う。
 #   5. ここまで通れば開始してよい。
@@ -74,7 +76,8 @@
 #   START_CHECK_DEADLINE    第2区分の締め（ISO時刻）。START_CHECK_TIER=2
 #                           の時に、締めまで2時間以内かを判定する。
 #   CONGESTION_TZ           時差の無い時刻（停止フラグの until・締め・ブリーフの
-#                           updated_at）を読むタイムゾーン（IANA 名。既定は
+#                           updated_at）を読むタイムゾーンと、見送りログ（skip）の
+#                           時刻印を書き出すタイムゾーン（IANA 名。既定は
 #                           ホストのローカル時刻。ゲート・見張りと同じ値を渡すこと）
 #   START_CHECK_PYTHON      Python の実行ファイル（既定 python3）
 #
@@ -108,9 +111,13 @@ HEAVY_LOAD1_MAX="${START_CHECK_HEAVY_LOAD1_MAX:-}"
 STALE="${START_CHECK_STALE_SEC:-${GATE_STATE_STALE_SEC:-600}}"
 PY="${START_CHECK_PYTHON:-python3}"
 
+# 時刻印は CONGESTION_TZ があればそのタイムゾーン、無ければローカルで書く
+# （見張り・ゲート・surge_hold.sh・db_marker.sh と同じ決め方）
+tzdate() { if [ -n "${CONGESTION_TZ:-}" ]; then TZ="$CONGESTION_TZ" date "$@"; else date "$@"; fi; }
+
 skip() {
   # 見送りの1行。時刻・作業キー・理由だけを出す。
-  echo "start_check: skip key=$KEY at=$(date --iso-8601=seconds 2>/dev/null || date) reason=$1"
+  echo "start_check: skip key=$KEY at=$(tzdate --iso-8601=seconds 2>/dev/null || tzdate) reason=$1"
   exit 3
 }
 
@@ -118,12 +125,13 @@ skip() {
 [ -e "$STOP" ] && skip "停止スイッチ（GLOBAL_STOP）あり"
 if [ -e "$HOLD" ]; then
   # 停止フラグの通し分け（区分が渡された時だけ。同時実行ゲートの
-  # tiercheck と同じ扱いに揃える）：手動ホールド（release: manual
-  # until …）が有効な間は見送る。自動ホールドは、第1区分と、締めまで
-  # 2時間以内の第2区分だけを通す（この後の level 判定には従う）。
-  # 区分が渡されなければ従来どおり見送る。判定に失敗したら見送る
-  # （fail-closed）。
-  HOLD_VERDICT="$("$PY" - "$HOLD" "${START_CHECK_TIER:-}" "${START_CHECK_DEADLINE:-}" 2>/dev/null <<'PYEOF'
+  # evaluate_gate と同じ扱いに揃える）：手動ホールド（release: manual
+  # until …）が有効な間は見送り、--heavy が付いた重いジョブも自動ホールドの
+  # 素通し対象外（ゲートの --load-class heavy と同じ）として見送る。
+  # それ以外の自動ホールドは、第1区分と、締めまで2時間以内の第2区分だけを
+  # 通す（この後の level 判定には従う）。区分が渡されなければ従来どおり
+  # 見送る。判定に失敗したら見送る（fail-closed）。
+  HOLD_VERDICT="$("$PY" - "$HOLD" "${START_CHECK_TIER:-}" "${START_CHECK_DEADLINE:-}" "$HEAVY" 2>/dev/null <<'PYEOF'
 import os, re, sys
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -139,7 +147,7 @@ def _tz():
         except Exception:
             pass
     return datetime.now().astimezone().tzinfo
-path, tier, deadline = sys.argv[1], sys.argv[2], sys.argv[3]
+path, tier, deadline, heavy = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1"
 try:
     with open(path, encoding="utf-8") as f:
         text = f.read()
@@ -161,6 +169,8 @@ if m:
             print("SKIP 停止フラグ（SURGE_HOLD・手動ホールド）あり"); sys.exit(0)
     except ValueError:
         pass  # 時刻が読めない印はゲート側の扱いに合わせ、手動とはみなさない
+if heavy:
+    print("SKIP 停止フラグ（SURGE_HOLD）あり（--heavy は保持中見送り）"); sys.exit(0)
 if tier == "1":
     print("PASS"); sys.exit(0)
 if tier == "2" and deadline:
@@ -251,11 +261,16 @@ esac
 
 # 4. ゲートが使える環境では check を併用する（スロットは取らない）。
 #    区分（START_CHECK_TIER）が渡されていれば、ゲートにも同じ区分と締めを
-#    渡す。渡さないと、ゲート側では「区分の印が無いもの」として扱われ、
+#    渡す。--heavy が付いていれば --load-class heavy も渡す（ゲート側の
+#    負荷区分判定・自動ホールドでの heavy 拒否と揃えるため）。
+#    区分を渡さないと、ゲート側では「区分の印が無いもの」として扱われ、
 #    停止フラグの保持中は手前の通し分けで通した第1区分まで拒否される。
 #    区分を渡すと、ゲート側で上位区分の待ちも見るようになる。
 if [ -n "${START_CHECK_GATE:-}" ]; then
   set -- check --key "$KEY"
+  if [ "$HEAVY" -eq 1 ]; then
+    set -- "$@" --load-class heavy
+  fi
   case "${START_CHECK_TIER:-}" in
     1|2|3)
       set -- "$@" --tier "$START_CHECK_TIER"
