@@ -75,3 +75,4 @@ OS・ランタイム固有の前提、資源見張りへの要求仕様、定期
 
 - **計算が提供元クラウドだけで走る環境**：ホスト監視・ゲートには守る対象が無い。[`external-service-limits.md`](reference/howto/external-service-limits.md) および [`rollout-calibration-and-lifecycle.md`](reference/howto/rollout-calibration-and-lifecycle.md) を参照する。
 - **組織の層（役割・会議・委嘱・検証・台帳）**：本スキルの範囲外であり、姉妹スキル **`drdaip-ai-leadership`** が担う。両スキルは単独でも、部分利用での併用でも使える。
+- **公開・配布の手順（公開物への内部情報の混入の防止）**：本スキルの範囲外であり、姉妹スキル `drdaip-ai-leadership` の `reference/howto/evolving-and-retiring-rules.md` が扱う。
