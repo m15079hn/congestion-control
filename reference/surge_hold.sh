@@ -5,8 +5,10 @@
 #   surge_hold.sh on  "理由"                フラグを置く（自動解除の対象）
 #   surge_hold.sh on-manual "<ISO時刻>" "理由"
 #                                           手動ホールドとして置く。その時刻
-#                                           （設置から最長2時間で打ち切り）まで
-#                                           自動解除されず、非核は全て止まる
+#                                           （設置から最長で打ち切り。最長は
+#                                           GATE_MANUAL_HOLD_MAX_SEC、既定
+#                                           2時間）まで自動解除されず、非核
+#                                           は全て止まる
 #   surge_hold.sh off                       フラグを消す（手作業の解除）
 #   surge_hold.sh status                    有無と中身を表示
 # 形式： 1行目に置いた時刻、2行目以降に理由。手動ホールドは理由の中に
@@ -30,6 +32,11 @@ tzdate() { if [ -n "${CONGESTION_TZ:-}" ]; then TZ="$CONGESTION_TZ" date "$@"; e
 FLAG="${GATE_SURGE_HOLD:-${CONGESTION_STATE_DIR:-$(dirname "$0")/congestion-state}/SURGE_HOLD}"
 case "${1:-status}" in
   on)
+    # 既存の手動ホールドを、自動解除の対象へ無警告で格下げしない。手動
+    # ホールドを置き換えたい時は、先に off で消してから置くこと。
+    if [ -f "$FLAG" ] && grep -q "release: manual until" "$FLAG"; then
+      echo "既存の手動ホールドがあるため置き換えない。先に off で解除すること: $FLAG" >&2; exit 1
+    fi
     mkdir -p "$(dirname "$FLAG")"
     TMP="$FLAG.tmp.$$"
     trap 'rm -f "$TMP"' EXIT
@@ -40,8 +47,16 @@ case "${1:-status}" in
     mkdir -p "$(dirname "$FLAG")"
     TMP="$FLAG.tmp.$$"
     trap 'rm -f "$TMP"' EXIT
-    { tzdate --iso-8601=seconds; printf 'release: manual until %s\n' "${2:?手動ホールドの終了時刻（ISO）が必要}"; printf '%s\n' "${3:-理由の記載なし}"; } > "$TMP" && mv "$TMP" "$FLAG"
-    echo "SURGE_HOLD を手動ホールドとして置いた（最長2時間で打ち切り）: $FLAG"
+    # 既に手動ホールドがある時は、1行目（置いた時刻）を既存のままにする。
+    # ゲートは本文そのものでホールドを識別して初回観測を数えるため、1行目
+    # を書き直すと別のホールドとして数え直され、打ち切りが延びてしまう。
+    # 打ち切りを延ばしたい時は、先に off で消してから置き直すこと。
+    FIRST="$(tzdate --iso-8601=seconds)"
+    if [ -f "$FLAG" ] && grep -q "release: manual until" "$FLAG"; then
+      FIRST="$(head -n 1 "$FLAG")"
+    fi
+    { printf '%s\n' "$FIRST"; printf 'release: manual until %s\n' "${2:?手動ホールドの終了時刻（ISO）が必要}"; printf '%s\n' "${3:-理由の記載なし}"; } > "$TMP" && mv "$TMP" "$FLAG"
+    echo "SURGE_HOLD を手動ホールドとして置いた（最長は GATE_MANUAL_HOLD_MAX_SEC・既定2時間で打ち切り）: $FLAG"
     ;;
   off)
     rm -f "$FLAG"
