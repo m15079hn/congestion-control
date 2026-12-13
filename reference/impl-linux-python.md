@@ -227,7 +227,7 @@ bash reference/start_check.sh --key smoke; echo "exit=$?"
 - [`concurrency_gate.py`](concurrency_gate.py)：同時実行ゲート（`check` / `acquire` / `release` / `tiercheck` / `enqueue` / `dequeue` / `queuestatus` / `status` / `resumecheck` / `autolift` / `govern` / `ungovern`）。
 - [`db_marker.sh`](db_marker.sh)：基盤枯渇マーカー（S6）を置く最小ヘルパー。
 - [`surge_hold.sh`](surge_hold.sh)：停止フラグ（`SURGE_HOLD`）の作成・解除の最小ヘルパー（手動ホールドの印を付ける `on-manual` を含む）。
-- [`start_check.sh`](start_check.sh)：重い定期ジョブの冒頭で呼ぶ開始時チェック（停止フラグ・ブリーフの level と鮮度・任意でゲートの check。`0`=開始してよい／`3`=見送り）。`--heavy` を付けると重いジョブ用の判定になり、level 0 で、かつ開始時の `load1` が上限（既定はコア数×2。`START_CHECK_HEAVY_LOAD1_MAX` で変更できる）未満の時だけ開始を許す（`load1` が読めない時は見送る）。また `--heavy` はゲートの `--load-class heavy` と同じく自動 `SURGE_HOLD` の素通し対象外（保持中は見送り）であり、`START_CHECK_GATE` 併用時も `--load-class heavy` をゲートへ渡す。
+- [`start_check.sh`](start_check.sh)：重い定期ジョブの冒頭で呼ぶ開始時チェック（停止フラグ・ブリーフの level と鮮度・任意でゲートの check。`0`=開始してよい／`3`=見送り）。`--heavy` を付けると重いジョブ用の判定になり、level 0 で、かつ最新ブリーフの `load1`（`signals.s0_load1`、最大で鮮度上限 `START_CHECK_STALE_SEC`〔既定600秒〕ぶん前の値）が上限（既定はコア数×2。`START_CHECK_HEAVY_LOAD1_MAX` で変更できる）未満の時だけ開始を許す（`load1` が読めない時は見送る）。また `--heavy` はゲートの `--load-class heavy` と同じく自動 `SURGE_HOLD` の素通し対象外（保持中は見送り）であり、`START_CHECK_GATE` 併用時も `--load-class heavy` をゲートへ渡す。
 - [`core_keys.example.txt`](core_keys.example.txt)：核リストの雛形。
 - [`hook_log.example.jsonl`](hook_log.example.jsonl)：実行ログのサンプル（スキーマの実例）。
 - [`brief.example.json`](brief.example.json)／[`brief.example.md`](brief.example.md)：ブリーフの出力例（値は全て4コア環境を想定した架空の作例）。
