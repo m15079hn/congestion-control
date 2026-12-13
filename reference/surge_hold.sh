@@ -31,12 +31,16 @@ FLAG="${GATE_SURGE_HOLD:-${CONGESTION_STATE_DIR:-$(dirname "$0")/congestion-stat
 case "${1:-status}" in
   on)
     mkdir -p "$(dirname "$FLAG")"
-    { tzdate --iso-8601=seconds; printf '%s\n' "${2:-理由の記載なし}"; } > "$FLAG"
+    TMP="$FLAG.tmp.$$"
+    trap 'rm -f "$TMP"' EXIT
+    { tzdate --iso-8601=seconds; printf '%s\n' "${2:-理由の記載なし}"; } > "$TMP" && mv "$TMP" "$FLAG"
     echo "SURGE_HOLD を置いた（自動解除の対象）: $FLAG"
     ;;
   on-manual)
     mkdir -p "$(dirname "$FLAG")"
-    { tzdate --iso-8601=seconds; printf 'release: manual until %s\n' "${2:?手動ホールドの終了時刻（ISO）が必要}"; printf '%s\n' "${3:-理由の記載なし}"; } > "$FLAG"
+    TMP="$FLAG.tmp.$$"
+    trap 'rm -f "$TMP"' EXIT
+    { tzdate --iso-8601=seconds; printf 'release: manual until %s\n' "${2:?手動ホールドの終了時刻（ISO）が必要}"; printf '%s\n' "${3:-理由の記載なし}"; } > "$TMP" && mv "$TMP" "$FLAG"
     echo "SURGE_HOLD を手動ホールドとして置いた（最長2時間で打ち切り）: $FLAG"
     ;;
   off)
