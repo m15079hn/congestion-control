@@ -82,7 +82,8 @@
 #                           ホストのローカル時刻。ゲート・見張りと同じ値を渡すこと）
 #   START_CHECK_PYTHON      Python の実行ファイル（既定 python3）
 #
-# 前提：Python 3.9 以上（ブリーフの JSON と時刻の読み取りに使う。標準ライブラリのみ）。
+# 前提：Python 3.11 以上（末尾 Z の ISO 時刻を読める版。同時実行ゲートと
+# 同じ前提。ブリーフの JSON と時刻の読み取りに使う。標準ライブラリのみ）。
 # 注意：ブリーフの level・updated_at が無い・読めない場合は見送る（ゲートの状態ファイルの扱いと同じ fail-closed）。
 set -u
 
@@ -157,21 +158,33 @@ except Exception:
     print("SKIP 停止フラグ（SURGE_HOLD）あり（読み取り失敗）"); sys.exit(0)
 m = re.search(r"release:\s*manual\s+until\s+(\S+)", text)
 if m:
+    # 手動扱いの打ち切り（設置＋GATE_MANUAL_HOLD_MAX_SEC 秒、既定 7200。
+    # ゲートと同じ値を渡すこと）。不正な値は既定へ戻す（ゲートは不正値で
+    # 起動時に異常終了するが、開始時チェックは止める側へ倒す）。
     try:
-        until = datetime.fromisoformat(m.group(1))
-        if until.tzinfo is None:
-            # 時差の無い表記は、設定したタイムゾーン（CONGESTION_TZ、未指定
-            # ならホストのローカル時刻）の時刻として読む。同時実行ゲートの
-            # _parse_ts と同じ読みである。
-            until = until.replace(tzinfo=_tz())
-        # 手動扱いの打ち切り（設置＋GATE_MANUAL_HOLD_MAX_SEC 秒、既定
-        # 7200。ゲートと同じ値を渡すこと）。参照実装では mtime を設置
-        # 時刻の近似として使う（厳密な初回観測時刻の管理はゲート側）。
         cap_sec = int(os.environ.get("GATE_MANUAL_HOLD_MAX_SEC", "7200"))
-        if min(until, mtime + timedelta(seconds=cap_sec)) > datetime.now(timezone.utc):
-            print("SKIP 停止フラグ（SURGE_HOLD・手動ホールド）あり"); sys.exit(0)
     except ValueError:
-        pass  # 時刻が読めない印はゲート側の扱いに合わせ、手動とはみなさない
+        cap_sec = 7200
+    raw = m.group(1)
+    until = None
+    if re.search(r"[T ]\d{2}:\d{2}", raw):
+        try:
+            until = datetime.fromisoformat(raw)
+            if until.tzinfo is None:
+                # 時差の無い表記は、設定したタイムゾーン（CONGESTION_TZ、
+                # 未指定ならホストのローカル時刻）の時刻として読む。同時
+                # 実行ゲートの _parse_ts と同じ読みである。
+                until = until.replace(tzinfo=_tz())
+        except ValueError:
+            until = None
+    # until の時刻が読めない印（日付だけの値を明示的に含む）は、ゲートの
+    # manual_hold_until と同じく、打ち切りまで手動として扱う（手動の印
+    # があるものを自動扱いへ落とさない）。参照実装では mtime を設置時刻
+    # の近似として使う（厳密な初回観測時刻の管理はゲート側）。
+    cap_at = mtime + timedelta(seconds=cap_sec)
+    eff = min(until, cap_at) if until is not None else cap_at
+    if eff > datetime.now(timezone.utc):
+        print("SKIP 停止フラグ（SURGE_HOLD・手動ホールド）あり"); sys.exit(0)
 if heavy:
     print("SKIP 停止フラグ（SURGE_HOLD）あり（--heavy は保持中見送り）"); sys.exit(0)
 if tier == "1":
