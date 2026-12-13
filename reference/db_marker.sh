@@ -17,7 +17,22 @@ mkdir -p "$(dirname "$MARKER")"
 # 地方時で作ると、行頭の文字列比較で切り目が数時間ずれる）
 tzdate() { if [ -n "${CONGESTION_TZ:-}" ]; then TZ="$CONGESTION_TZ" date "$@"; else date "$@"; fi; }
 TS=$(tzdate --iso-8601=seconds)
-printf '%s %s %s\n' "$TS" "${1:-unknown}" "${2:-}" >> "$MARKER"
+SRC="${1:-unknown}"
+MEMO="${2:-}"
 # 24時間より古い行の掃除（行頭の ISO 日付で粗く切る。厳密な窓判定は見張り側）
 CUTOFF=$(tzdate -d '24 hours ago' +%Y-%m-%dT%H:%M:%S 2>/dev/null || tzdate -v-24H +%Y-%m-%dT%H:%M:%S)
-awk -v c="$CUTOFF" '$1 >= c' "$MARKER" > "$MARKER.tmp" && mv "$MARKER.tmp" "$MARKER"
+LOCK="$MARKER.lock"
+TMP="$MARKER.tmp.$$"
+trap 'rm -f "$TMP"' EXIT
+update_marker() {
+  printf '%s %s %s\n' "$TS" "$SRC" "$MEMO" >> "$MARKER"
+  awk -v c="$CUTOFF" '$1 >= c' "$MARKER" > "$TMP" && mv "$TMP" "$MARKER"
+}
+if command -v flock >/dev/null 2>&1; then
+  (
+    flock -x 9
+    update_marker
+  ) 9>"$LOCK"
+else
+  update_marker
+fi
