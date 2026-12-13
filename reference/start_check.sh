@@ -59,6 +59,7 @@
 #   START_CHECK_BRIEF       ブリーフ JSON のパス（既定：$BRIEF_DIR/congestion_brief.json）
 #   GATE_SURGE_HOLD         停止フラグのパス（既定：状態フォルダの SURGE_HOLD）
 #   GATE_STOP_SWITCH        停止スイッチのパス（既定：状態フォルダの GLOBAL_STOP）
+#   GATE_MANUAL_HOLD_MAX_SEC 手動ホールドの打ち切り（秒。ゲートと同じ値を渡すこと。既定7200）
 #   START_CHECK_MAX_LEVEL   開始を許す最大の level（既定 1。--heavy の時は
 #                           この値によらず 0 になる）
 #   START_CHECK_HEAVY_LOAD1_MAX
@@ -163,9 +164,11 @@ if m:
             # ならホストのローカル時刻）の時刻として読む。同時実行ゲートの
             # _parse_ts と同じ読みである。
             until = until.replace(tzinfo=_tz())
-        # 手動扱いの打ち切り（設置＋2時間）。参照実装では mtime を設置
+        # 手動扱いの打ち切り（設置＋GATE_MANUAL_HOLD_MAX_SEC 秒、既定
+        # 7200。ゲートと同じ値を渡すこと）。参照実装では mtime を設置
         # 時刻の近似として使う（厳密な初回観測時刻の管理はゲート側）。
-        if min(until, mtime + timedelta(hours=2)) > datetime.now(timezone.utc):
+        cap_sec = int(os.environ.get("GATE_MANUAL_HOLD_MAX_SEC", "7200"))
+        if min(until, mtime + timedelta(seconds=cap_sec)) > datetime.now(timezone.utc):
             print("SKIP 停止フラグ（SURGE_HOLD・手動ホールド）あり"); sys.exit(0)
     except ValueError:
         pass  # 時刻が読めない印はゲート側の扱いに合わせ、手動とはみなさない
@@ -179,7 +182,8 @@ if tier == "2" and deadline:
         if dl.tzinfo is None:
             # 時差の無い表記は設定したタイムゾーンの時刻として読む（上記と同じ）
             dl = dl.replace(tzinfo=_tz())
-        if (dl - datetime.now(timezone.utc)).total_seconds() <= 2 * 3600:
+        rem = (dl - datetime.now(timezone.utc)).total_seconds()
+        if 0 < rem <= 2 * 3600:
             print("PASS"); sys.exit(0)
     except ValueError:
         pass
