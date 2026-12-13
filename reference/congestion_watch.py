@@ -74,7 +74,7 @@
 #   （台本は触らない）。
 #
 # 停止フラグ（SURGE_HOLD）の自動設置と自動解除：
-#   level 2 が2標本（見張りの周期が約3分なら約6分）続いたら、見張りが
+#   level 2 以上が2標本（見張りの周期が約3分なら約6分）続いたら、見張りが
 #   SURGE_HOLD を自動で置く。既に置かれているもの（手作業で置いたものを
 #   含む）には触らない。解除は手で消す運用ではなく、各回でゲートの
 #   autolift を呼び、再開判定（resumecheck --ignore-hold）の通過で自動で
@@ -96,7 +96,7 @@
 #       S4・S0・S6 は履歴が無いため unknown として判定から外す。
 #       状態・材料は書かない）
 #
-# 環境変数（導入先に合わせて設定する。一覧は SKILL.md の「環境変数」表が正）：
+# 環境変数（導入先に合わせて設定する。一覧は reference/impl-linux-python.md の「環境変数一覧」表が正）：
 #   CONGESTION_STATE_DIR  状態・記録・フラグの置き場
 #                         （既定はこの台本のあるフォルダの congestion-state。
 #                         カレントディレクトリ基準ではない。絶対パス推奨）
@@ -106,6 +106,7 @@
 #   SAMPLER_HOOK_ID       S5 で見る資源見張り自身の ID
 #   BROWSER_PROC          S4 で数えるブラウザのプロセス名（部分一致。既定 chrome）
 #   CONGESTION_TZ         時刻の基準（IANA名。既定はホストのローカル時刻）
+#   WATCH_DRY_RUN         1 でドライラン（状態・ブリーフを書かない）
 #   GATE_CAP_L0           level 0 の上限 N0（ゲートと共通。未指定ならコア数）
 #   GATE_STATE_STALE_SEC  前回実行からの間隔がこれ（秒）を超えたら持続
 #                         条件を数え直す基準（ゲートの鮮度上限と共通、既定600秒）。
@@ -127,11 +128,14 @@
 # 記録：状態フォルダの congestion.log（JSONL、1実行1行）
 
 import argparse
+import contextlib
+import fcntl
 import glob
 import json
 import os
 import subprocess
 import sys
+import uuid
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 
@@ -198,9 +202,9 @@ SAMPLER_HOOK_ID = os.environ.get("SAMPLER_HOOK_ID", "resource-sampler")
 BUCKET_SEC = 600           # 10分バケット
 KEEP_BUCKETS = 150         # 25時間分
 
-# ---- 閾値（いずれも調整可能な既定値。較正の考え方は SKILL.md） ----
+# ---- 閾値（いずれも調整可能な既定値。較正の考え方は reference/howto/early-detection-and-levels.md） ----
 TH = {
-    # S1 復旧 wake（既定値は調整可能。較正の考え方は SKILL.md の「閾値の較正」）
+    # S1 復旧 wake（既定値は調整可能。較正の考え方は reference/howto/early-detection-and-levels.md の「閾値の較正」）
     "s1_light_24h": 25,    # 24h に25回以上（平常日の実測上限を上回る水準に置く）
     "s1_light_1h": 2,      # 1h に2回以上
     "s1_strong_1h": 3,     # 1h に3回以上
@@ -263,12 +267,50 @@ def load_state():
             "initialized_at": None, "updated_at": None}
 
 
+@contextlib.contextmanager
+def _watch_lock():
+    """見張り実行（状態・ブリーフ・判定ログの読み書き）を直列化する flock。
+    ロックが取れない環境ではロック無しで続ける。"""
+    fd = None
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        fd = os.open(os.path.join(STATE_DIR, ".watch.lock"), os.O_CREAT | os.O_RDWR, 0o644)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    except OSError:
+        if fd is not None:
+            os.close(fd)
+        fd = None
+    try:
+        yield
+    finally:
+        if fd is not None:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            os.close(fd)
+
+
+def _atomic_write(path, text):
+    """プロセス・呼び出しごとに一意な一時ファイルへ書き、原子的に置き換える。"""
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    tmp = f"{path}.tmp.{os.getpid()}.{uuid.uuid4().hex[:6]}"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def save_state(st):
     os.makedirs(STATE_DIR, exist_ok=True)
-    tmp = STATE_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(st, f, ensure_ascii=False)
-    os.replace(tmp, STATE_FILE)
+    _atomic_write(STATE_FILE, json.dumps(st, ensure_ascii=False))
 
 
 def ingest(st):
@@ -329,7 +371,8 @@ def ingest(st):
 
 
 def window_stats(st, end_dt, span_sec):
-    """end_dt から span_sec 秒さかのぼる窓の集計を返す（バケット単位に丸まる）。"""
+    """end_dt から span_sec 秒さかのぼる窓の集計を返す（現在進行中のバケットを
+    含む span_sec // BUCKET_SEC 個のバケットを合算。30分窓の実カバー幅は20〜30分）。"""
     end_bk = bucket_key(end_dt.timestamp() * 1000)
     span_bk = max(1, span_sec // BUCKET_SEC)
     tot = empty_bucket()
@@ -438,7 +481,7 @@ def update_level2_streak(st, level):
 
 
 def maybe_auto_surge_hold(level, streak, at_dt):
-    """level 2 が2標本（周期が約3分なら約6分）続いたら SURGE_HOLD を
+    """level 2 以上が2標本（周期が約3分なら約6分）続いたら SURGE_HOLD を
     自動で置く。ローカルのファイルであり戻せる。既に置かれているもの
     （手作業で置いたものを含む）には触らない。解除は
     maybe_auto_lift_hold（自動解除）が担う。自動で置いたら True を返す。"""
@@ -449,11 +492,32 @@ def maybe_auto_surge_hold(level, streak, at_dt):
     text = (f"{at_dt.isoformat(timespec='seconds')} congestion_watch が自動設置\n"
             "level 2 が2標本続いたため自動で置いた。"
             "解除は resumecheck --ignore-hold の通過で自動で行う。\n")
-    tmp = SURGE_HOLD + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, SURGE_HOLD)
-    return True
+    parent = os.path.dirname(os.path.abspath(SURGE_HOLD))
+    os.makedirs(parent, exist_ok=True)
+    tmp = f"{SURGE_HOLD}.tmp.{os.getpid()}.{uuid.uuid4().hex[:6]}"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        try:
+            # 既存ファイル（並行作成された手動ホールド等）を絶対に上書きしない原子的作成
+            os.link(tmp, SURGE_HOLD)
+            return True
+        except FileExistsError:
+            return False
+        except OSError:
+            # ハードリンク不可のファイルシステム向けフォールバック（O_CREAT | O_EXCL）
+            try:
+                fd = os.open(SURGE_HOLD, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            except FileExistsError:
+                return False
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(text)
+            return True
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
 
 
 def maybe_auto_lift_hold(at_dt):
@@ -650,7 +714,7 @@ RECOMMENDATIONS = {
         " 導入側で事前に線引きした「止めても実害の小さい日次以下のジョブ」の一覧から選ぶ。",
         "【分散候補】特定の時間帯に集中する日次ジョブのうち核でないものを +30〜60分へずらす。",
         "【並行波の抑制】サブエージェント等への新規の並行投入波を、復旧判定まで見合わせる。"
-        "並行度ゲート（concurrency_gate.py）の非核の上限はこの段階では 0 になる。",
+        "並行度ゲート（concurrency_gate.py）の箱の中の非核の上限は 0 になる（remote は提供元の上限に従う）。",
         "【絶対に触れない】導入側で事前に線引きした核の基盤（応答・定期連絡・"
         "安全装置・見張り類そのもの）。"],
     3: ["運用者の対応が要る水準。通常の経路で運用者の判断を仰ぐ。",
@@ -710,15 +774,12 @@ def write_brief(result, level, at_dt, recovered=False, warming_up=False,
         "noncore_cap": CAPS.get(level),
         "source": "congestion_watch（資源見張り相乗り）。判定はローカル証跡のみ。",
     }
-    tmp = BRIEF_JSON + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(brief, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, BRIEF_JSON)
+    _atomic_write(BRIEF_JSON, json.dumps(brief, ensure_ascii=False, indent=1))
 
     lines = ["# 基盤混雑の兆候（congestion brief）",
              "",
              f"- 更新: {brief['updated_at']}（{at_dt.strftime('%Z')}）",
-             f"- 段階: {level} ({LEVEL_NAMES[level]})" + ("／復旧" if recovered else "") + ("／前回から間隔が空いたため持続条件を数え直した" if gap_reset else "") + ("／温まり中（集計が安定するまで最長の集計窓・参照実装では約1時間。段階を根拠に投入を増やさない）" if warming_up else ""),
+             f"- 段階: {level} ({LEVEL_NAMES[level]})" + ("／復旧" if recovered else "") + ("／前回から間隔が空いたため持続条件を数え直した" if gap_reset else "") + ("／温まり中（短期の集計窓は約1時間で埋まるが、S1 の24時間窓が埋まるには24時間かかる。それまで段階を根拠に投入を増やさない）" if warming_up else ""),
              "",
              "## 信号値",
              f"- 復旧イベント（wake）: 1h {result['signals']['s1_recovery_wakes_1h']}回 / 24h {result['signals']['s1_recovery_wakes_24h']}回",
@@ -739,10 +800,7 @@ def write_brief(result, level, at_dt, recovered=False, warming_up=False,
     if level:
         lines += ["", "## 推奨応答"] + [f"- {r}" for r in brief["recommendations"]]
     lines += ["", "## 復帰手順", f"- {RECOVERY_NOTE}", ""]
-    tmp = BRIEF_MD + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines))
-    os.replace(tmp, BRIEF_MD)
+    _atomic_write(BRIEF_MD, "\n".join(lines))
 
 
 def append_log(record):
@@ -753,10 +811,7 @@ def append_log(record):
         with open(LOG_FILE, encoding="utf-8") as f:
             lines = f.readlines()
         if len(lines) > 2000:
-            tmp = LOG_FILE + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                f.writelines(lines[-1000:])
-            os.replace(tmp, LOG_FILE)
+            _atomic_write(LOG_FILE, "".join(lines[-1000:]))
     except Exception:
         pass
 
@@ -764,7 +819,7 @@ def append_log(record):
 def _remove_own_flag(path):
     """自ら書いた形式（since= で始まる）の時だけ消す。他系統が同名で置いた
     物を、段階が下がった拍子に消さないためである。状態フォルダは本パック
-    専用にするのが前提（SKILL.md の導入手順）だが、その上での安全側の扱い。"""
+    専用にするのが前提（reference/impl-linux-python.md の導入手順）だが、その上での安全側の扱い。"""
     try:
         with open(path, encoding="utf-8") as f:
             head = f.read(16)
@@ -776,13 +831,11 @@ def _remove_own_flag(path):
 
 def set_flag(level, at_dt):
     if level >= 2:
-        with open(FLAG_ACTIVE, "w", encoding="utf-8") as f:
-            f.write(f"since={at_dt.isoformat(timespec='seconds')} level={level}\n")
+        _atomic_write(FLAG_ACTIVE, f"since={at_dt.isoformat(timespec='seconds')} level={level}\n")
     else:
         _remove_own_flag(FLAG_ACTIVE)
     if level >= 3:
-        with open(FLAG_ESCALATE, "w", encoding="utf-8") as f:
-            f.write(f"since={at_dt.isoformat(timespec='seconds')} level={level}\n")
+        _atomic_write(FLAG_ESCALATE, f"since={at_dt.isoformat(timespec='seconds')} level={level}\n")
     else:
         _remove_own_flag(FLAG_ESCALATE)
 
@@ -835,10 +888,38 @@ def main():
         # ドライランでは状態・材料を書かない（snapshot 相当の表示のみ）
         args.snapshot = True
 
+    if args.snapshot:
+        st = load_state()
+        ingest(st)
+        at_dt = now_jst()
+        if st.get("updated_at"):
+            try:
+                gap_sec = (at_dt - datetime.fromisoformat(st["updated_at"])).total_seconds()
+            except Exception:
+                gap_sec = 0
+            if gap_sec > GAP_RESET_SEC:
+                st["s0_strong_streak"] = 0
+                st["s0_high_since"] = None
+        chrome_mb = browser_rss_mb()
+        mem_pct = memavail_pct()
+        oom_now = oom_kill_total()
+        s0_ctx, _ = s0_context(st, at_dt, loadavg())
+        s6 = db_marker_stats(at_dt)
+        load_flag = os.path.exists(FLAG_LOAD_HIGH)
+        result = evaluate(st, at_dt, chrome_mb, mem_pct, oom_now,
+                          s0=s0_ctx, s6=s6, load_flag=load_flag)
+        print(json.dumps({"at": at_dt.isoformat(), **result}, ensure_ascii=False, indent=1))
+        return 0
+
+    with _watch_lock():
+        return _run_normal(now_jst)
+
+
+def _run_normal(now_fn):
     st = load_state()
     gap_reset = False
     ingest(st)
-    at_dt = now_jst()
+    at_dt = now_fn()
     # 前回実行からの間隔が鮮度上限を超えていたら（休止・停止をまたいだ）、
     # 持続条件を数え直す。休止前の標本と復帰後の標本を「連続」と数えたり、
     # 実経過時間だけで持続を満たしたと判定したりしない。
@@ -865,10 +946,6 @@ def main():
     load_flag = os.path.exists(FLAG_LOAD_HIGH)
     result = evaluate(st, at_dt, chrome_mb, mem_pct, oom_now,
                       s0=s0_ctx, s6=s6, load_flag=load_flag)
-
-    if args.snapshot:
-        print(json.dumps({"at": at_dt.isoformat(), **result}, ensure_ascii=False, indent=1))
-        return 0
 
     st.update(s0_new)
 
@@ -921,12 +998,15 @@ def main():
         st["clean_streak"] = 0
         st["strong_streak_clean"] = 0
 
-    # strong の持続が2時間を超えたら escalate
-    if level == 2 and st.get("level_since"):
+    # strong の持続が2時間を超えたら escalate（強い条件が継続中〔raw >= 2〕の時のみ）
+    if level == 2 and raw >= 2 and st.get("level_since"):
         try:
             since = datetime.fromisoformat(st["level_since"])
             if (at_dt - since).total_seconds() >= TH["strong_persist_escalate_sec"]:
                 level = 3
+                st["level_since"] = at_dt.isoformat(timespec="seconds")
+                st["clean_streak"] = 0
+                st["strong_streak_clean"] = 0
                 result["escalate"].append(("persist", "strong の持続が2時間以上"))
         except Exception:
             pass
@@ -946,7 +1026,10 @@ def main():
 
     # SURGE_HOLD の自動解除を各回で試す（通過したらゲート側が改名と
     # 記録を行う）。ブリーフより前に行い、解除された回はブリーフにも
-    # 「なし」で出るようにする。
+    # 「なし」で出るようにする。直前の save_state で今回の level と
+    # updated_at を書き出し済みであり、ゲート側の resume_check は
+    # congestion_state.json の現在段階も確認するため、今回 level 2/3 へ
+    # 上がった回に誤解除されることはない。
     auto_lift = maybe_auto_lift_hold(at_dt)
 
     # 自動解除が起きた回は、通知の標しファイルへ1行残し、ブリーフの
