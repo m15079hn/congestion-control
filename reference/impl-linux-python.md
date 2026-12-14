@@ -1,13 +1,13 @@
 # Linux＋Python 参照実装ガイド（`congestion-control`）
 
-> **位置づけ**：以下は、**Linux（`/proc`）＋Python 3.9 以上（標準ライブラリのみ）＋既存の軽量資源見張り**という環境における **一つの参照実装例** である。OS や実行環境に依存しない設計原理と運用パターンは [`reference/howto/`](howto/) 配下の各単位に分離しており、macOS・Windows・クラウド実行や別の言語・スケジューラを使う環境では、各 how_to 単位の原則だけを自環境の手段へ当てて使える。本文中で使う基本用語の定義は [`SKILL.md`](../SKILL.md)、S0〜S6・段階（level）は [`howto/early-detection-and-levels.md`](howto/early-detection-and-levels.md)、核・非核・負荷区分は [`howto/concurrency-gate-and-classes.md`](howto/concurrency-gate-and-classes.md)、第1〜第3区分は [`howto/priority-tiered-resume.md`](howto/priority-tiered-resume.md) を参照。
+> **位置づけ**：以下は、**Linux（`/proc`）＋Python 3.11 以上（標準ライブラリのみ）＋既存の軽量資源見張り**という環境における **一つの参照実装例** である。OS や実行環境に依存しない設計原理と運用パターンは [`reference/howto/`](howto/) 配下の各単位に分離しており、macOS・Windows・クラウド実行や別の言語・スケジューラを使う環境では、各 how_to 単位の原則だけを自環境の手段へ当てて使える。本文中で使う基本用語の定義は [`SKILL.md`](../SKILL.md)、S0〜S6・段階（level）は [`howto/early-detection-and-levels.md`](howto/early-detection-and-levels.md)、核・非核・負荷区分は [`howto/concurrency-gate-and-classes.md`](howto/concurrency-gate-and-classes.md)、第1〜第3区分は [`howto/priority-tiered-resume.md`](howto/priority-tiered-resume.md) を参照。
 
 ---
 
 ## 1. 動作前提
 
 - **Linux ホスト**（`/proc/loadavg`、`/proc/meminfo`、`/proc/vmstat` を読む）。macOS・Windows の手元の機械では、参照実装の見張りはそのままでは信号を取れない。信号の取り方（load、空きメモリ、メモリ不足による強制終了の数え方）を、その OS の手段へ置き換える必要がある。置き換えの実装は本パックに含まれていない。
-- **Python 3.9 以上**。参照実装は標準ライブラリのみで動き、追加の依存は無い。
+- **Python 3.11 以上**（`datetime.fromisoformat` が末尾 `Z` の ISO 時刻を読める版）。参照実装は標準ライブラリのみで動き、追加の依存は無い。
 - **GNU `date`**（クイックスタートおよび補助シェルスクリプトで利用）。
 - ホスト上で常時動く軽量な**資源見張り**（load とメモリを見て記録するもの）があることを推奨する（既存の資源見張りや実行ログがまだ無い環境での最小構成は第2節末尾を参照）。インターフェースの要求は第2節にまとめた。
 - 定期実行ジョブの実行ログが、第3節のスキーマでローカルに残ること（未整備の場合の最小構成は第2節末尾を参照）。
@@ -55,7 +55,7 @@
 ```sh
 # 判定だけ（スロットは取らない。ただし滞留スロットの掃除と判定ログへの記録は行う）
 python3 concurrency_gate.py check   --key <作業キー> [--core] [--tier <1|2|3>] [--qkey <待ちのキー>] [--load-class <remote|local|heavy>] [--governance] [--deadline <ISO時刻>]
-# スロットを取って開始（許可なら 0、拒否なら 3 で返る。拒否時は区分つきで待ち列へ自動登録）
+# スロットを取って開始（許可なら 0、拒否なら 3 で返る。拒否時は区分つきで待ち列へ自動登録。コマンド置換では --pid $$ を明示すること）
 python3 concurrency_gate.py acquire --key <作業キー> [check と同じ印] [--pid <実行本体のPID>] [--ttl-min <待ちのTTL（分）>] [--wait-pid <待機するプロセスのPID>]
 # 終了時に必ず解放する（acquire の出力 JSON の run_id を渡すのが基本。--pid で該当 PID のスロット解放も可）
 python3 concurrency_gate.py release --key <作業キー> [--run-id <run_id>] [--pid <PID>]
@@ -81,6 +81,12 @@ python3 concurrency_gate.py ungovern --key <キー>
 | 0 | 許可（`release` の場合は「処理した」であり、対象が無かった場合も含む） | 開始してよい。`release` の結果の詳細は出力 JSON の `released`／`count`／`ambiguous` を見る（`ambiguous: true` は、同じキーのスロットが複数あり、どれも解放しなかったことを示す） |
 | 3 | 明示の拒否 | 開始しない。キューに残し、再開条件で再判定する。再試行で押し切らない |
 | その他 | ゲート自体の異常 | 呼び出し側の決めに従う（素通りさせるか拒否とみなすかは導入側が事前に決め、ラッパーに書いておく） |
+
+> **`acquire` の `--pid` について（コマンド置換では `--pid $$` の明示が実質必須）**：`--pid` には実行本体の PID を渡す。`run_id` を受け取るためにコマンド置換（`out=$(python3 concurrency_gate.py acquire ...)`）で呼ぶ形では、**`--pid $$`（実行本体が別プロセスならその PID）の明示が実質必須**である。`--pid` を省略すると既定の親 PID（`os.getppid()`）が記録されるが、次の具体例のように一時サブシェルが親プロセスになると、コマンド置換の終了と同時にその PID が死に、直後の次回 `acquire`／`check` で `prune_slots()` がスロットを即座に `sweep`（掃除）して上限が効かなくなる（`GATE_CAP_L0=1` でも 2 本目が `allow: true` で無言素通りする）。
+> - **踏み抜く具体例 1（`/bin/sh`〔`dash`〕のコマンド置換）**：`bash` の単純な `out=$(python3 ...)` では `exec` 最適化により親シェルの PID が入ることがあるが、`/bin/sh`（`dash`）等のシェル実装や、`set -e` 回避の `out=$(python3 concurrency_gate.py acquire --key K || true)`・パイプ付き `run_id=$(python3 concurrency_gate.py acquire --key K | ...)` では一時サブシェルの PID が記録されて即消滅しうる。
+> - **踏み抜く具体例 2（複合コマンドのコマンド置換）**：`bash` を含め、`out=$(python3 concurrency_gate.py acquire --key K; true)` のような複合コマンド内では `exec` 最適化が働かず、必ず一時サブシェルの PID が記録されてコマンド置換終了直後にスロットが消滅する。
+>
+> ラッパーが即座に抜けて別プロセスを起動する形や常駐プロセスから呼ぶ形でも既定の親 PID は実態とずれる。参照実装では、互換性維持のため既定の親 PID 推定自体は変えず、`acquire` で `--pid` が省略され `os.getppid()` で推定された場合に限り、(1) `stderr` へ警告を 1 行出し、(2) 出力 JSON（およびゲート判定ログ）へ `"pid_inferred": true` を記録する（`--pid` を明示した場合は警告も記録も出さない）。
 
 **シェルでの `acquire` / `release`（`trap` 解放）例（強制適用時）**：
 
@@ -158,7 +164,7 @@ fi
 
 ## 6. クイックスタート（動作確認、5分程度）
 
-Linux 専用（見張りが `/proc` を読む）で、Python 3.9 以上と GNU の `date` が要る。本スキル（`congestion-control`）のフォルダ直下で実行する。書き込みは全て使い捨てのフォルダに行い、実運用の状態には触れない。
+Linux 専用（見張りが `/proc` を読む）で、Python 3.11 以上と GNU の `date` が要る。本スキル（`congestion-control`）のフォルダ直下で実行する。書き込みは全て使い捨てのフォルダに行い、実運用の状態には触れない。
 
 ```sh
 export CONGESTION_STATE_DIR="$(mktemp -d)/state" HOOK_LOG_DIR="$(mktemp -d)"
@@ -179,14 +185,14 @@ bash reference/start_check.sh --key smoke; echo "exit=$?"
 
 | 名前 | 対象 | 既定値 | 意味 |
 |---|---|---|---|
-| `CONGESTION_STATE_DIR` | 見張り・ゲート・開始時チェック | 台本のあるフォルダの `congestion-state` | 状態フォルダ（絶対パス推奨） |
+| `CONGESTION_STATE_DIR` | 見張り・ゲート・開始時チェック・surge_hold.sh・db_marker.sh | 台本のあるフォルダの `congestion-state` | 状態フォルダ（絶対パス推奨） |
 | `HOOK_LOG_DIR` | 見張り | 台本のあるフォルダの `hook-logs` | 実行ログ（JSONL）の置き場 |
 | `BRIEF_DIR` | 見張り・開始時チェック | 状態フォルダ | ブリーフの出力先 |
 | `RECOVERY_HOOK_ID` | 見張り | `recovery-hook` | S1 で数える復旧用ジョブの ID |
 | `SAMPLER_HOOK_ID` | 見張り | `resource-sampler` | S5 で見る資源見張り自身の ID |
 | `BROWSER_PROC` | 見張り | `chrome` | S4 で数えるブラウザのプロセス名（部分一致） |
 | `CONGESTION_TZ` | 見張り・ゲート・開始時チェック・補助の台本（surge_hold.sh・db_marker.sh） | ホストのローカル時刻 | 時刻の基準（IANA 名）。時差の無い時刻の読みと、時刻印の書き出しの両方に使う。全ての台本へ同じ値を渡すこと |
-| `MARKER_DB_PATH` | 見張り | 状態フォルダの `DB_EXHAUSTION_MARKER` | S6 マーカーの置き場 |
+| `MARKER_DB_PATH` | 見張り・db_marker.sh | 状態フォルダの `DB_EXHAUSTION_MARKER` | S6 マーカーの置き場 |
 | `WATCH_DRY_RUN` | 見張り | ― | `1` でドライラン（状態・材料を書かない） |
 | `GATE_SURGE_HOLD` | 見張り・ゲート・開始時チェック・surge_hold.sh | 状態フォルダの `SURGE_HOLD` | 停止フラグの置き場の上書き。見張り（自動設置・自動解除）とゲートで別の場所を指すと止める仕組みが分かれるため、指定する時は全てに同じ値を渡す |
 | `GATE_STOP_SWITCH` | ゲート・開始時チェック | 状態フォルダの `GLOBAL_STOP` | 停止スイッチの置き場（既存スイッチのパスを指せる。ファイルの存在のみで効き、自動打ち切りなし） |
@@ -203,7 +209,7 @@ bash reference/start_check.sh --key smoke; echo "exit=$?"
 | `GATE_SLOT_MAX_AGE_SEC` | ゲート | `21600`（6時間） | スロットの最大滞留時間（秒） |
 | `GATE_QUEUE_TTL_MIN` | ゲート | `30` | 待ち列の既定の失効（分。締めがある待ちは締め優先） |
 | `GATE_GOVERNANCE_TTL_MIN` | ゲート | `120` | 統治系の登録の既定の失効（分） |
-| `GATE_MANUAL_HOLD_MAX_SEC` | ゲート | `7200`（2時間） | 手動ホールドの最長（秒。until が先なら until まで） |
+| `GATE_MANUAL_HOLD_MAX_SEC` | ゲート・開始時チェック（start_check.sh） | `7200`（2時間） | 手動ホールドの最長（秒。until が先なら until まで） |
 | `GATE_REINSTALL_WINDOW_SEC` | ゲート | `3600`（60分） | 再設置とみなす間隔（秒。この間隔以内の再設置は自動解除の窓が伸びる） |
 | `GATE_RESUME_LOAD5_MAX` | ゲート | コア数×2 | 再開判定で見る load5 の上限 |
 | `GATE_RESUME_MEM_MIN_PCT` | ゲート | `15` | 再開判定で見る MemAvailable の下限（%） |
