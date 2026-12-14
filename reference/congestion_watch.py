@@ -316,7 +316,9 @@ def save_state(st):
 def ingest(st):
     """フックログの増分をバケットへ集計する。初回はオフセットを EOF に置く。"""
     first = not st.get("initialized")
-    for path in sorted(glob.glob(os.path.join(LOG_DIR, "*.jsonl"))):
+    paths = sorted(glob.glob(os.path.join(LOG_DIR, "*.jsonl")))
+    present = {os.path.basename(p) for p in paths}
+    for path in paths:
         name = os.path.basename(path)
         try:
             size = os.path.getsize(path)
@@ -368,6 +370,11 @@ def ingest(st):
     for k in list(st["buckets"].keys()):
         if int(k) < cutoff:
             del st["buckets"][k]
+    # 既に存在しない古いログファイルのオフセットを掃除する（無制限蓄積の防止）
+    if os.path.isdir(LOG_DIR):
+        for name in list(st["offsets"].keys()):
+            if name not in present:
+                del st["offsets"][name]
 
 
 def window_stats(st, end_dt, span_sec):
@@ -389,12 +396,14 @@ BROWSER_PROC = os.environ.get("BROWSER_PROC", "chrome")
 
 def browser_rss_mb():
     try:
-        out = subprocess.run(["ps", "-eo", "comm,rss"], capture_output=True,
-                             text=True, timeout=10).stdout
+        res = subprocess.run(["ps", "-eo", "comm,rss"], capture_output=True,
+                             text=True, timeout=10)
     except Exception:
         return None
+    if res.returncode != 0 or not res.stdout.strip():
+        return None
     total_kb = 0
-    for line in out.splitlines()[1:]:
+    for line in res.stdout.splitlines()[1:]:
         parts = line.split()
         if len(parts) == 2 and BROWSER_PROC in parts[0]:
             try:
@@ -721,9 +730,11 @@ RECOMMENDATIONS = {
         "それまでは level 2 の応答を継続し、核の基盤には触れない。"],
 }
 
-RECOVERY_NOTE = ("復旧時：congestion の段階が 0 に戻ったら、エージェント／運用者側で"
-                 "一時停止したジョブを元の有効状態へ戻し、ずらした開始時刻も原則として"
-                 "元へ戻す。戻した事実は当日ログへ1行残す。")
+RECOVERY_NOTE = ("復旧時：一時停止したジョブの再有効化は、再開判定（resumecheck）が"
+                 "通った時に限る。再開判定の条件は priority-tiered-resume の"
+                 "「復旧と再開の条件」による（段階が 0 に戻るだけでは通らない）。"
+                 "ずらした開始時刻は、再開直後の一斉再投入を避けるため、原則として"
+                 "元へ戻さず分散したままにする。戻した事実は当日ログへ1行残す。")
 
 
 _MANUAL_MARK = "release: manual until"
@@ -812,6 +823,18 @@ def append_log(record):
             lines = f.readlines()
         if len(lines) > 2000:
             _atomic_write(LOG_FILE, "".join(lines[-1000:]))
+    except Exception:
+        pass
+
+
+def _update_last_log(record):
+    """直前に追記した末尾行を原子的に差し替える（自動解除結果の要約を反映する用）。"""
+    try:
+        with open(LOG_FILE, encoding="utf-8") as f:
+            lines = f.readlines()
+        if lines:
+            lines[-1] = json.dumps(record, ensure_ascii=False) + "\n"
+            _atomic_write(LOG_FILE, "".join(lines))
     except Exception:
         pass
 
@@ -1024,13 +1047,34 @@ def _run_normal(now_fn):
     save_state(st)
     set_flag(level, at_dt)
 
+    # 今回の標本を先に congestion.log へ追記してから autolift を呼ぶ。
+    # ゲート側の resume_check は congestion.log を読むため、追記前に呼ぶと
+    # 回復条件を満たした回に解除されず1周期遅れ、鮮度判定とも食い違う。
+    log_record = {
+        "ts": at_dt.isoformat(timespec="seconds"),
+        "level": level, "raw_level": raw, "prev_level": prev_level,
+        "gap_reset": gap_reset,
+        "signals": result["signals"],
+        "conditions": {"light": [m for _, m in result["light"]],
+                       "strong": [m for _, m in result["strong"]],
+                       "escalate": [m for _, m in result["escalate"]],
+                       "info": result["info"]},
+        "oom_delta": oom_delta,
+        "level2_streak": streak2,
+        "surge_hold_auto": auto_hold,
+        "surge_hold_auto_lift": None,
+    }
+    append_log(log_record)
+
     # SURGE_HOLD の自動解除を各回で試す（通過したらゲート側が改名と
     # 記録を行う）。ブリーフより前に行い、解除された回はブリーフにも
-    # 「なし」で出るようにする。直前の save_state で今回の level と
-    # updated_at を書き出し済みであり、ゲート側の resume_check は
-    # congestion_state.json の現在段階も確認するため、今回 level 2/3 へ
-    # 上がった回に誤解除されることはない。
+    # 「なし」で出るようにする。直前の save_state・append_log で今回の
+    # 標本を書き出し済みであるため、今回の標本を含めて判定でき、かつ
+    # level 2/3 へ上がった回に誤解除されることもない。
     auto_lift = maybe_auto_lift_hold(at_dt)
+    if auto_lift is not None:
+        log_record["surge_hold_auto_lift"] = auto_lift
+        _update_last_log(log_record)
 
     # 自動解除が起きた回は、通知の標しファイルへ1行残し、ブリーフの
     # last_auto_lift にも載せる（読み手側の巡回が中継する材料）。
@@ -1061,21 +1105,6 @@ def _run_normal(now_fn):
     write_brief(result, level, at_dt, recovered=recovered, warming_up=warming,
                 last_auto_lift=st.get("last_auto_lift"), auto_lift=auto_lift,
                 gap_reset=gap_reset)
-
-    append_log({
-        "ts": at_dt.isoformat(timespec="seconds"),
-        "level": level, "raw_level": raw, "prev_level": prev_level,
-        "gap_reset": gap_reset,
-        "signals": result["signals"],
-        "conditions": {"light": [m for _, m in result["light"]],
-                       "strong": [m for _, m in result["strong"]],
-                       "escalate": [m for _, m in result["escalate"]],
-                       "info": result["info"]},
-        "oom_delta": oom_delta,
-        "level2_streak": streak2,
-        "surge_hold_auto": auto_hold,
-        "surge_hold_auto_lift": auto_lift,
-    })
     return 0
 
 
