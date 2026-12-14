@@ -10,7 +10,7 @@ license: MIT
 ## 使い方（部分利用の前提と非破壊方針）
 
 - **全体を導入する前提ではない**：見張り・ゲート・定期ジョブ・ブリーフの一式を最初から全部入れる必要はない。いま直面している困りごとに当たる **how_to 単位（`reference/howto/`）を 1 つだけ開き**、解決策を引用・適用し、既存の運用構成を壊さずに突破する。
-- **OS・実行環境を問わない原則と、実装例の分離**：`reference/howto/` の 8 単位は、OS・ランタイム・スケジューラに依存しない設計原理と運用パターンである（外部サービス上限や優先順位つき再開、常駐プロセス自動再起動の検証手順は、ホスト監視を持たないクラウド／手元 PC でも単独で使える）。Linux（`/proc`）＋Python 3.9+ 標準ライブラリによる具体実装は、一つの参照実装例として [`reference/impl-linux-python.md`](reference/impl-linux-python.md) に分離している。
+- **OS・実行環境を問わない原則と、実装例の分離**：`reference/howto/` の 8 単位は、OS・ランタイム・スケジューラに依存しない設計原理と運用パターンである（外部サービス上限や優先順位つき再開、常駐プロセス自動再起動の検証手順は、ホスト監視を持たないクラウド／手元 PC でも単独で使える）。Linux（`/proc`）＋Python 3.11+ 標準ライブラリによる具体実装は、一つの参照実装例として [`reference/impl-linux-python.md`](reference/impl-linux-python.md) に分離している。
 - **非破壊の明記**：**本パック自体は、プロセスを終了させることは一切ない。** 検知・判定・記録と、並行実行の開始可否の判定だけを行う。前提として言及する「資源見張り」（参照実装での要求仕様は [`reference/impl-linux-python.md`](reference/impl-linux-python.md) を参照）が重いプロセスを落とす機能を持つかどうかは導入側の環境の話であり、その条件は本パックの判定とは独立で、導入側の責任範囲である。
 - **判定と実行の間に判断を 1 枚挟む**：目的は (1) 混雑を失敗ではなく兆候の段階で拾う、(2) 段階に応じて新規の並行投入を機械的に絞る、(3) 止めたものを機械的な復旧条件がそろった時点で元へ戻す、の 3 点である。検知・判定・記録までは自動で行い、ジョブの停止や時刻変更のような効力のある操作は、判定材料（ブリーフ）を受け取ったエージェント／運用者が判断を 1 枚挟んで行う（誤検知で本筋の仕事を止める害の方が、数分〜1 時間の遅延の害より大きいため）。
 - **各単位の基本形**：全 8 単位を **「直面する課題 → 解決 → なぜ効くか（実地の裏付け）」** で統一している。実地の単独事例が無い単位（`external-service-limits.md`）はその旨を明記している。
@@ -59,7 +59,7 @@ license: MIT
 OS・ランタイム固有の前提、資源見張りへの要求仕様、定期実行ログのスキーマ、CLI・終了コード、導入手順 8 ステップ、クイックスタート、全 39 環境変数はすべて 1 ファイルへ分離してある。
 
 - 参照実装ガイド：[`reference/impl-linux-python.md`](reference/impl-linux-python.md)
-- 主要スクリプト（Python 3.9+ 標準ライブラリのみ）：[`reference/congestion_watch.py`](reference/congestion_watch.py)、[`reference/concurrency_gate.py`](reference/concurrency_gate.py)
+- 主要スクリプト（Python 3.11+ 標準ライブラリのみ）：[`reference/congestion_watch.py`](reference/congestion_watch.py)、[`reference/concurrency_gate.py`](reference/concurrency_gate.py)
 - 補助台本：[`reference/start_check.sh`](reference/start_check.sh)、[`reference/surge_hold.sh`](reference/surge_hold.sh)、[`reference/db_marker.sh`](reference/db_marker.sh)
 - 雛形・作例：[`reference/core_keys.example.txt`](reference/core_keys.example.txt)、[`reference/hook_log.example.jsonl`](reference/hook_log.example.jsonl)、[`reference/brief.example.md`](reference/brief.example.md)、[`reference/brief.example.json`](reference/brief.example.json)
 
