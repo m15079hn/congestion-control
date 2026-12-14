@@ -14,13 +14,13 @@ When you run many agents at once — subagents, background jobs, scheduled worke
 
 1. **[SKILL.md](SKILL.md)** is a compact **troubleshooting index** (the lightweight core).
 2. **`reference/howto/`** holds **8 standalone how-to units**, each structured as **Problem you are facing → Solution → Why it works (evidence from practice)** — pick only the unit matching your problem (for example, external API quota handling or resident-process restart verification) without installing the watcher or gate.
-3. **[reference/impl-linux-python.md](reference/impl-linux-python.md)** and the scripts under `reference/` provide **one concrete reference implementation** for Linux (`/proc`) + Python 3.9+ stdlib.
+3. **[reference/impl-linux-python.md](reference/impl-linux-python.md)** and the scripts under `reference/` provide **one concrete reference implementation** for Linux (`/proc`) + Python 3.11+ stdlib.
 
 サブエージェント、定期ジョブ、常駐の見張りといった仕組みを重ねると、ボトルネックは同時に走る仕事の数になる。**本パックの全体を導入する必要も、Linux を使う前提も無い。** 本パックは、OS に依存しない運用の型と、具体的な 1 つの実装例を明確に分けている。
 
 1. **[SKILL.md](SKILL.md)** は軽量な **困りごとの索引（核）** である。
 2. **`reference/howto/`** には **独立した 8 つの how_to 単位** を置き、すべて **「直面する課題 → 解決 → なぜ効くか（実地の裏付け）」** で統一してある。見張りやゲート全体を入れなくても、外部サービス上限や常駐プロセス自動再起動の検証など、直面した 1 単位だけを引用して使える。
-3. **[reference/impl-linux-python.md](reference/impl-linux-python.md)** と `reference/` 配下のスクリプト群は、Linux（`/proc`）＋Python 3.9 以上（標準ライブラリのみ）による **1 つの参照実装例** である。
+3. **[reference/impl-linux-python.md](reference/impl-linux-python.md)** と `reference/` 配下のスクリプト群は、Linux（`/proc`）＋Python 3.11 以上（標準ライブラリのみ）による **1 つの参照実装例** である。
 
 **Non-destructive by design ／ 非破壊方針：** This pack never kills any process. It detects congestion, records briefs/logs, and gates *new* dispatches before they start. ／ 本パック自体はプロセスを強制終了しない。検知・判定・記録と、新規投入の開始可否の判定だけを行う。
 
@@ -40,7 +40,7 @@ When you run many agents at once — subagents, background jobs, scheduled worke
 - [rollout-calibration-and-lifecycle.md](reference/howto/rollout-calibration-and-lifecycle.md) — Execution-profile adaptation (always-on / local laptop / cloud), shadow/warning mode rollout, 5-point periodic audit, scale-back/retire stages, and replay re-verification. ／ 実行場所読み替え・影運用（警告モード）・5 観点の定期点検・縮小→一部停止→退役・バックテスト再実施。
 
 ### Reference implementation (`reference/`) ／ 参照実装（Linux＋Python の一実例）
-- [reference/impl-linux-python.md](reference/impl-linux-python.md) — Complete Linux (`/proc`) + Python 3.9+ stdlib guide: prerequisites, resource-watcher spec, hook log schema, gate CLI & exit codes, 8-step rollout, quick start, and all 39 environment variables. ／ Linux＋Python 参照実装の前提・資源見張り仕様・ログスキーマ・CLI/終了コード・導入 8 手順・クイックスタート・全 39 環境変数。
+- [reference/impl-linux-python.md](reference/impl-linux-python.md) — Complete Linux (`/proc`) + Python 3.11+ stdlib guide: prerequisites, resource-watcher spec, hook log schema, gate CLI & exit codes, 8-step rollout, quick start, and all 39 environment variables. ／ Linux＋Python 参照実装の前提・資源見張り仕様・ログスキーマ・CLI/終了コード・導入 8 手順・クイックスタート・全 39 環境変数。
 - Scripts & examples: [`reference/congestion_watch.py`](reference/congestion_watch.py), [`reference/concurrency_gate.py`](reference/concurrency_gate.py), [`reference/start_check.sh`](reference/start_check.sh), [`reference/surge_hold.sh`](reference/surge_hold.sh), [`reference/db_marker.sh`](reference/db_marker.sh), [`reference/core_keys.example.txt`](reference/core_keys.example.txt), [`reference/hook_log.example.jsonl`](reference/hook_log.example.jsonl), [`reference/brief.example.md`](reference/brief.example.md), [`reference/brief.example.json`](reference/brief.example.json).
 - License: [LICENSE](LICENSE) (MIT).
 
@@ -66,7 +66,7 @@ Keep the folder name equal to `<name>`; some runtimes do not load a skill whose 
 
 ## Quick start (Linux reference implementation, about five minutes) ／ クイックスタート（Linux 参照実装、5 分程度）
 
-Linux only (`/proc`), Python 3.9+, GNU `date`. Everything is written to a throwaway folder; nothing touches real state. Full rollout instructions and shadow-mode guidance are in [reference/impl-linux-python.md](reference/impl-linux-python.md) and [reference/howto/rollout-calibration-and-lifecycle.md](reference/howto/rollout-calibration-and-lifecycle.md).
+Linux only (`/proc`), Python 3.11+, GNU `date`. Everything is written to a throwaway folder; nothing touches real state. Full rollout instructions and shadow-mode guidance are in [reference/impl-linux-python.md](reference/impl-linux-python.md) and [reference/howto/rollout-calibration-and-lifecycle.md](reference/howto/rollout-calibration-and-lifecycle.md).
 
 ```sh
 export CONGESTION_STATE_DIR="$(mktemp -d)/state" HOOK_LOG_DIR="$(mktemp -d)"
