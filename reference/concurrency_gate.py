@@ -34,10 +34,10 @@
 #        MANUAL_HOLD_MAX_SEC、既定2時間で打ち切り）までは非核を
 #        全て拒否する。設置時刻は、本文の指紋（ハッシュ）と対で
 #        最初に観測した時刻を状態ファイルに記録して数えるため、
-#        同じホールドが続く限り、ファイルの書き直しでは打ち切りは
-#        延びない（不在を挟んだ置き直しと、打ち切りを過ぎた後の
-#        置き直しは、新しいホールドとして数え直す）。本文そのものが
-#        変われば別のホールドとして扱う。until の時刻が読めない
+#        同じホールドが続く限り、ファイルの書き直し（mtime の更新）
+#        では打ち切りは延びない（不在の観測・自動解除を挟んだ置き直し、
+#        または本文そのものが変わった置き直しを新しいホールドとして
+#        数え直す）。until の時刻が読めない
 #        ホールド（日付だけの値を含む）は、判定ログへ1行残し、
 #        打ち切り（初回観測＋最長）まで手動として扱う（手動の印が
 #        あるものを自動扱いへ落とさない）。
@@ -130,8 +130,15 @@
 #       [--wait-pid <待機するプロセスのPID>]
 #       許可ならスロットを取り（gate_slots/ に記録）、0 で返る。拒否なら 3。
 #       実行が終わったら release を必ず呼ぶ。--pid には実行本体の PID を
-#       渡すこと（既定の親 PID は、ラッパーが即座に抜ける形や常駐プロセス
-#       から呼ぶ形では実態とずれる。reference/howto/concurrency-gate-and-classes.md および reference/impl-linux-python.md を参照）。
+#       渡すこと。特にコマンド置換（out=$(python3 concurrency_gate.py acquire ...)）
+#       で呼ぶ場合は --pid $$ の明示が実質必須である（/bin/sh〔dash〕のコマンド置換や
+#       複合コマンド out=$(python3 ...; true) で省略すると、既定の親 PID が一時サブ
+#       シェルの PID になり、サブシェル終了直後の次回呼び出しでスロットが即掃除されて
+#       上限が効かなくなる。--pid が省略され既定の os.getppid() で推定された場合に限り、
+#       stderr へ警告を1行出し、出力 JSON へ "pid_inferred": true を記録する。--pid を
+#       明示した場合は警告も記録も出さない。既定の親 PID は、ラッパーが即座に抜ける形や
+#       常駐プロセスから呼ぶ形でも実態とずれる。詳細は
+#       reference/howto/concurrency-gate-and-classes.md および reference/impl-linux-python.md を参照）。
 #   concurrency_gate.py release --key <作業キー> [--run-id <acquire の run_id>] [--pid <PID>]
 #       --run-id の指定を基本とする。無指定で同じキーのスロットが複数ある時は解放しない（ambiguous）。
 #   concurrency_gate.py tiercheck --tier <1|2|3> [--qkey <待ちのキー>]
@@ -643,7 +650,7 @@ def read_hold():
     ホールドが全ての判定で無視されてしまうため）。"""
     try:
         st = os.stat(SURGE_HOLD)
-    except OSError:
+    except FileNotFoundError:
         # ホールドの不在を観測したら、初回観測の記録を空にする。同じ本文の
         # ホールドを後日に置き直した時、過去の初回観測を引き継いで、置いた
         # 時点で既に打ち切り済みになる（手動ホールドが黙って無効になる）
@@ -654,6 +661,14 @@ def read_hold():
                 stt["manual_first_seen"] = {}
                 save_hold_state(stt)
         return False, "", None
+    except OSError as e:
+        # 有無を確かめられない場合（参照の失敗・経路異常等）は不在に倒さず、
+        # 手動ホールドとして扱う（_stop_switch_on と同じ fail-closed）。
+        # 不在を観測したわけではないため manual_first_seen も消さない。
+        text = ("release: manual until 9999-12-31T23:59:59+00:00\n"
+                f"stat_error: errno={e.errno}\n"
+                "状態を確認できないため、手動ホールドとして扱う（fail-closed）")
+        return True, text, now_local()
     at = datetime.fromtimestamp(st.st_mtime, TZ)
     try:
         with open(SURGE_HOLD, encoding="utf-8") as f:
@@ -722,12 +737,14 @@ def _hold_state_lock():
 def hold_installed_at(text, mtime):
     """ホールドの設置時刻を返す。手動ホールド（manual until の印がある
     もの）については、ファイルの mtime ではなく「最初に観測した時刻」
-    を、本文の指紋と対で状態ファイルへ記録して以後はそちらを使う。
-    同じ本文のまま書き直しても設置時刻は動かないため、最長の打ち切り
-    が書き直しで延長されることはない。本文そのものが変われば別の
-    ホールドとして扱う。ホールドの不在が観測されたら記録は空になり、
-    打ち切りを過ぎた記録は、mtime の新しい置き直しを新しいホールド
-    として扱う。手動の印が無いホールドは mtime を返す。"""
+    を、本文の指紋と対で状態ファイル（HOLD_STATE）へ記録して以後は
+    そちらを使う。同じ本文のままファイルを書き直しても（mtime が
+    変わっても）設置時刻は動かないため、打ち切り前・打ち切り後を問わず
+    書き直しで延長されることはない。本文そのものが変われば別の指紋と
+    して数え直す。ホールドの不在が観測された時、または自動解除
+    （autolift）で改名された時に記録は空になり、その後の置き直しは
+    新しいホールドとして数え直す。手動の印が無いホールドは mtime を
+    返す。"""
     if mtime is None:
         return None
     if not _MANUAL_RE.search(text or ""):
@@ -740,24 +757,12 @@ def hold_installed_at(text, mtime):
             seen = {}
         if fp in seen:
             try:
-                first = _parse_ts(seen[fp])
-                # 打ち切りがまだ来ていない記録と、初回観測より前に置かれた
-                # ファイル（置き直しではない）は、記録の時刻を使う。
-                # 打ち切りを過ぎた記録で、ファイルの mtime が初回観測より
-                # 新しく、かつ未来でないものは、不在を挟まずに置き直された
-                # 新しいホールドとして扱う（古い記録のままでは、置いた
-                # 時点で無効になる）。mtime が未来のものは再観測しない
-                # （打ち切りを迎えるたびに新しいホールドとなり、打ち切り
-                # が事実上無くなるため）。
-                if (first + timedelta(seconds=MANUAL_HOLD_MAX_SEC)
-                        >= now_local() or mtime <= first
-                        or mtime > now_local()):
-                    return first
+                return _parse_ts(seen[fp])
             except Exception:
                 pass
         # 記録するのは観測した現在時刻であり、ファイルの mtime ではない。
-        # mtime は置き方（mv・cp -p 等）で古くも未来にもなり、その場合は
-        # 打ち切りが置いた瞬間に過ぎていたり、事実上無くなったりする。
+        # mtime は書き直し・置き方（touch・mv・cp -p 等）で動くため、
+        # 手動ホールドの設置時刻や再観測の判定には使わない。
         obs = now_local()
         seen[fp] = obs.isoformat(timespec="seconds")
         if len(seen) > 8:
@@ -990,6 +995,8 @@ def cmd_check(args):
 
 def cmd_acquire(args):
     qkey = args.qkey or args.key
+    pid_inferred = False
+    inferred_pid = None
     lock_fd = slot_lock()
     try:
         ok, reason, level, cap, used, extra = evaluate_gate(**_gate_kwargs(args))
@@ -1002,15 +1009,23 @@ def cmd_acquire(args):
             run_id = uuid.uuid4().hex[:12]
             digest = hashlib.sha256(args.key.encode("utf-8")).hexdigest()[:12]
             fname = f"{digest}-{run_id}.json"
+            if args.pid:
+                slot_pid = args.pid
+            else:
+                slot_pid = os.getppid()
+                pid_inferred = True
+                inferred_pid = slot_pid
             slot = {"key": args.key, "core": eff_core, "tier": args.tier,
                     "load_class": args.load_class,
                     "governance": bool(extra.get("governance")),
                     "run_id": run_id,
-                    "pid": args.pid or os.getppid(),
+                    "pid": slot_pid,
                     "started_at": now_local().isoformat(timespec="seconds")}
             _atomic_write_text(os.path.join(SLOTS_DIR, fname), json.dumps(slot, ensure_ascii=False))
             out["slot"] = fname
             out["run_id"] = run_id
+            if pid_inferred:
+                out["pid_inferred"] = True
             if not eff_core and args.tier is not None:
                 out["dequeued"] = dequeue_wait(qkey)
         elif (not eff_core and args.tier is not None
@@ -1025,6 +1040,12 @@ def cmd_acquire(args):
         fcntl.flock(lock_fd, fcntl.LOCK_UN)
         os.close(lock_fd)
     log_gate(out)
+    if pid_inferred:
+        print(
+            f"警告: acquire で --pid が省略されたため親 PID ({inferred_pid}) を推定して記録した。"
+            "コマンド置換で呼ぶと一時サブシェルの PID になりスロットが即消滅しうるため --pid $$ を明示すること",
+            file=sys.stderr,
+        )
     print(json.dumps(out, ensure_ascii=False))
     return 0 if ok else 3
 
@@ -1237,8 +1258,12 @@ def resume_check(ignore_hold=False, window_min=30):
         if span < window_min * 60 * 0.8:
             reasons.append(f"記録の覆う範囲が {span:.0f} 秒で、{window_min}分の持続を確認できない")
         for rec in win:
-            if int(rec.get("level") or 0) > 1:
-                reasons.append(f"{rec['ts']} の記録が level {rec.get('level')}（>1）")
+            lv = rec.get("level")
+            if not isinstance(lv, int) or isinstance(lv, bool) or lv not in CAPS:
+                reasons.append(f"{rec['ts']} の記録に有効な level が無い（{lv!r}）")
+                break
+            if lv > 1:
+                reasons.append(f"{rec['ts']} の記録が level {lv}（>1）")
                 break
     # load5 は直近15分の標本だけを見る（古い高値を引きずらない。0件は不合格）
     win15 = [r for r in entries if (at - r["_ts"]).total_seconds() <= 900]
@@ -1285,7 +1310,9 @@ def resume_check(ignore_hold=False, window_min=30):
             win0 = [r for r in entries if (at - r["_ts"]).total_seconds() <= need * 60]
             span0 = (at - win0[0]["_ts"]).total_seconds() if win0 else 0
             if (cur_level == 0 and len(win0) >= 5 and span0 >= need * 60 * 0.8
-                    and all(int(r.get("level") or 0) == 0 for r in win0)):
+                    and all(isinstance(r.get("level"), int)
+                            and not isinstance(r.get("level"), bool)
+                            and r.get("level") == 0 for r in win0)):
                 info["memory_only_fallback"] = True
                 info["memory_reasons_waived"] = mem_reasons
                 mem_reasons = []
@@ -1420,6 +1447,9 @@ def cmd_autolift(args):
         st = load_hold_state()
         st["last_auto_lift_at"] = at.isoformat(timespec="seconds")
         st["reinstall_streak"] = streak
+        # 自動解除で SURGE_HOLD を改名した時点で、手動ホールドの初回観測記録も
+        # 空にする（次の不在観測前に同一本文で再設置されても旧記録を引き継がない）。
+        st["manual_first_seen"] = {}
         save_hold_state(st)
     log_gate(out)
     try:
@@ -1451,7 +1481,11 @@ def main():
         p.add_argument("--governance", action="store_true")
         p.add_argument("--deadline", default=None)
         if name == "acquire":
-            p.add_argument("--pid", type=int, default=None)
+            p.add_argument(
+                "--pid", type=int, default=None,
+                help="実行本体の PID（コマンド置換で呼ぶ場合は --pid $$ の明示が実質必須。"
+                     "省略時は親 PID を推定し stderr 警告と出力 JSON の pid_inferred: true を出す）",
+            )
             p.add_argument("--ttl-min", type=float, default=None)
             p.add_argument("--wait-pid", type=int, default=None)
     p = sub.add_parser("release")
