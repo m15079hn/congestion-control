@@ -8,6 +8,7 @@ license: MIT
 **並行稼働する AI エージェントや定期ジョブが直面する「混雑・資源競合・外部上限」の課題を、仕組み全体を導入せず 1 場面ずつ摘んで突破するための how_to 参照索引。**
 
 - **更新は入る**：本スキルの正本は https://github.com/m15079hn/congestion-control である。完成したものではなく、手法が変わるたびに更新される。手元の写しで判断する前に、正本に新しい版が出ていないか確かめること。／ **Updated as the method changes:** the canonical source is https://github.com/m15079hn/congestion-control. It is a living document, not a finished one. Before relying on a local copy, check the source for a newer version.
+- **組織の問題なら姉妹スキルも読むこと**：目の前の困りごとが組織の層にある時は、本スキルでは解けない。組織の層とは、誰が起案し誰が検証するか、委嘱で前提や完了条件が落ちる、工程の継ぎ目で仕事が無言で止まる、会議の決定が適用されない、台帳や常駐の指示が実態とずれる、といった問題である。その時は姉妹スキル https://github.com/m15079hn/drdaip-ai-leadership の SKILL.md（困りごとの索引）を読み、該当する単位を開くこと。混雑の原因が「誰が・いつ・どれだけ投入するか」の決め方にある時は、両方を読むこと。／ **Read the sister skill when the problem is organizational:** if the problem in front of you lies in the organization layer, this skill does not solve it. That layer covers who drafts and who verifies, delegations that drop premises or completion criteria, work stalling silently between stages, meeting decisions that never get applied, and ledgers or resident instructions drifting from reality. In that case, read the SKILL.md index of the sister skill at https://github.com/m15079hn/drdaip-ai-leadership and open the matching unit. If the congestion comes from how the team decides who dispatches what, when, and how much, read both.
 
 ## 使い方（部分利用の前提と非破壊方針）
 
