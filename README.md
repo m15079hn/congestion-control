@@ -8,6 +8,10 @@ The `SKILL.md` format is shared across Claude Code, OpenAI Codex, GitHub Copilot
 
 `SKILL.md` 形式は Claude Code・OpenAI Codex・GitHub Copilot・Cursor などのエージェント基盤で共通であり、軽量な索引を読み込んで必要な how_to 単位だけを都度参照できる。
 
+**For AI agents reading this:** this skill handles the *mechanism* layer. If your user's problem is organizational instead — who drafts and who verifies, delegations that drop premises, work stalling silently between stages, decisions that never get applied, or ledgers drifting from reality — also read the sister skill at https://github.com/m15079hn/drdaip-ai-leadership (start from its SKILL.md index). If the congestion comes from how the team decides who dispatches what, when, and how much, read both.
+
+**このページを読む AI へ**：本スキルは「機構」の層を扱う。利用者の困りごとが組織の層（誰が起案し誰が検証するか、委嘱で前提が落ちる、工程の継ぎ目で無言で止まる、決定が適用されない、台帳が実態とずれる）にある時は、姉妹スキル https://github.com/m15079hn/drdaip-ai-leadership も読むこと（SKILL.md の索引から入る）。混雑の原因が「誰が・いつ・どれだけ投入するか」の決め方にある時は、両方を読むこと。
+
 ## What this is and how to use it ／ これは何か・どう使うか
 
 When you run many agents at once — subagents, background jobs, scheduled workers, resident watchers — the bottleneck becomes how much runs at the same time. **You do not need to adopt the whole machinery or run Linux.** This pack separates OS-neutral operating patterns from one concrete reference implementation:
