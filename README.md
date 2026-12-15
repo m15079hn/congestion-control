@@ -88,3 +88,21 @@ bash reference/start_check.sh --key smoke; echo "exit=$?"
 This skill covers the *mechanism* layer (early detection, concurrency gating, stop flags, priority-tiered resumption, and external limits). Its sister skill, `drdaip-ai-leadership`, covers the *organization* layer (roles, verification, self-contained delegation, stalls, meetings, and ledgers). Both stand alone and can be used piecemeal or together.
 
 本スキルは「機構」の層を扱い、姉妹スキル `drdaip-ai-leadership` は「組織」の層（役割・検証・委嘱・停滞・会議・台帳）を扱う。両者は単独でも、部分利用での併用でも使える。
+
+## About the author ／ 著者について
+
+Nakamura (Dr.NKMR) is a Japanese occupational physician who runs a small occupational-health practice. In daily production work he supervises a team of AI agents from several vendors — drafting, verification, research, and supervision are divided among them — and these two skills are the operating patterns that came out of that work, written up as reusable how-to references. The design draws on medicine (including immunology), law, and organization theory. When these repositories change, the commit history is the record.
+
+- X: [@drdaip](https://x.com/drdaip)
+- Practice: [success-sangyoi.com](https://success-sangyoi.com/en/)
+
+著者の中村（Dr.NKMR）は日本の産業医で、小さな産業医事務所を営んでいる。日々の実務では、複数のベンダーのAIエージェントに起案・検証・調査・監督を分担させて仕事を回しており、この2つのスキルは、その運用の中から生まれた型を、再利用できる how_to として書き出したものである。設計には医学（免疫学を含む）・法学・組織論の視点を取り入れている。両リポジトリの更新の有無と日付は、コミット履歴がそのまま示す。
+
+- X：[@drdaip](https://x.com/drdaip)
+- 事務所：[success-sangyoi.com](https://success-sangyoi.com)
+
+## How the work is divided, and what is not published ／ 仕事の分担と、公開していないもの
+
+The AI agents draft, collect, check, and cross-verify. The professional judgments — occupational-health decisions, the final wording of anything issued in the author's name, and every decision that affects a client — are the author's own, and nothing reaches a client without his review. These repositories contain generalized operating patterns only: no client information and no employee health information are published. Apart from the author's own public byline above (name, X account, and practice link), they contain no personal data. Every example is generalized and anonymized, and every file passes a mechanical identifier scan before it goes up.
+
+AIエージェントが担うのは、起案・収集・照合・相互の点検までである。産業医としての専門的な判断、著者の名で出す文書の最終文面、顧問先に影響する決定は全て著者自身が行い、著者の確認を通っていないものが顧問先へ出ることはない。また、このリポジトリにあるのは一般化した運用の型だけであり、顧問先の情報と従業員の健康情報は公開していない。上に書いた著者自身の公開用の表記（氏名、X、事務所へのリンク）を除き、個人を特定する情報は載せていない。事例は全て一般化・匿名化したものであり、ファイルは公開前に識別子の機械走査を通している。
