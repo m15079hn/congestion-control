@@ -7,6 +7,8 @@ license: MIT
 
 **並行稼働する AI エージェントや定期ジョブが直面する「混雑・資源競合・外部上限」の課題を、仕組み全体を導入せず 1 場面ずつ摘んで突破するための how_to 参照索引。**
 
+- **更新は入る**：本スキルの正本は https://github.com/m15079hn/congestion-control である。完成したものではなく、手法が変わるたびに更新される。手元の写しで判断する前に、正本に新しい版が出ていないか確かめること。／ **Updated as the method changes:** the canonical source is https://github.com/m15079hn/congestion-control. It is a living document, not a finished one. Before relying on a local copy, check the source for a newer version.
+
 ## 使い方（部分利用の前提と非破壊方針）
 
 - **全体を導入する前提ではない**：見張り・ゲート・定期ジョブ・ブリーフの一式を最初から全部入れる必要はない。いま直面している困りごとに当たる **how_to 単位（`reference/howto/`）を 1 つだけ開き**、解決策を引用・適用し、既存の運用構成を壊さずに突破する。
@@ -50,7 +52,7 @@ license: MIT
 | 段階上昇時に既に走っている処理が止まらない／共有常駐プロセス（ブラウザ等）の自動再起動で状態が無言で欠ける | 非破壊 2 段（OS の優先度引き下げ〔例：Linux の `nice`/`ionice`〕・波区切りでの自主撤退）、共有常駐プロセス自動再起動の有効化前 7 手順 | [running-work-and-resident-restart.md](reference/howto/running-work-and-resident-restart.md) | 常駐再起動 7 手順は単独引用可 |
 | 「枠を使い切れ」の増強指示で上限が破られる／混雑時にチャット停止指示が届かない／人手解除待ちで放置される | 上限内最大化・段階増強・ローカル停止フラグ（`SURGE_HOLD`）・保持中の絞り込み・手動ホールドと自動解除 | [surge-and-local-stop-flag.md](reference/howto/surge-and-local-stop-flag.md) | 停止スイッチ・手動ホールド・自動フラグの使い分け表つき |
 | 急ぎの随時依頼が裏の重い仕事に追い越される（初期導入・復旧直後）／一斉再投入で再燃する／ゲート拒否と `resume_ok: true` が矛盾に見える | 復旧と再開の条件・非核 3 区分（`--tier 1/2/3`）・三段制御・共有計画の逐次改定・届いた状態での再開計測・`resumecheck` と `acquire` の対象差 FAQ | [priority-tiered-resume.md](reference/howto/priority-tiered-resume.md) | Day G 実例と FAQ を同梱 |
-| ホストは平常なのに外部 API・デプロイの日次上限（HTTP 429 等）で止まる／複数エージェントが共有上限を食い潰す | 共有上限の合計計測・明文規範と当番名指し・取りまとめ役・経路単位停止・`Retry-After`・準備/反映分離・実データ完了確認 | [external-service-limits.md](reference/howto/external-service-limits.md) | クラウド単独利用可（実地単独事例なしと明記） |
+| ホストは平常なのに外部 API・デプロイの日次上限（HTTP 429 等）で止まる／複数エージェントが共有上限を食い潰す | 共有上限の合計計測・明文規範と当番名指し・依頼元ごとの同時本数の上限（割り当て表ではない）・取りまとめ役・経路単位停止・`Retry-After`・準備/反映分離・実データ完了確認 | [external-service-limits.md](reference/howto/external-service-limits.md) | クラウド単独利用可（実地単独事例なしと明記） |
 | いきなり強制適用して本筋を止める／手元 PC 休止やクラウド実行へ読み替えたい／導入後に閾値が陳腐化・形骸化する | 実行場所 3 類型への読み替え・影運用（警告モード）と注入試験分離・5 観点の定期点検・縮小→一部停止→退役・バックテスト再実施 | [rollout-calibration-and-lifecycle.md](reference/howto/rollout-calibration-and-lifecycle.md) | 導入順序・運用注意・退役手順を同梱 |
 | 設定を変えた覚えが無いのに、ある日を境に軽い仕事まで軒並み止まる（障害切り分け） | fail-closed（見張り停止・鮮度切れ・TZ ずれ）・level 2/3 張り付き・停止スイッチ／停止フラグ・スロット滞留・上位区分待ちの 4 手診断（Linux 参照実装では `status`→`GATE_LOG`→`--snapshot`・`congestion.log`→`resumecheck`） | 原則：[concurrency-gate-and-classes.md](reference/howto/concurrency-gate-and-classes.md)・[rollout-calibration-and-lifecycle.md](reference/howto/rollout-calibration-and-lifecycle.md) ／ Linux 参照実装ガイド（how_to 外）：[impl-linux-python.md](reference/impl-linux-python.md)（4 手診断） | 症状からの逆引き導線 |
 
