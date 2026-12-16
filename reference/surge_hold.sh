@@ -20,7 +20,7 @@
 #   手作業で即時に消したい場合の非常用であり、再開の可否はゲートの
 #   resumecheck で判定してから使うこと。
 # 置き場： 環境変数 GATE_SURGE_HOLD、無ければ CONGESTION_STATE_DIR、
-#   無ければこの台本のあるフォルダの congestion-state/SURGE_HOLD。
+#   無ければ $XDG_STATE_HOME/congestion-control（未設定時は ~/.local/state/congestion-control）配下の SURGE_HOLD。
 # 時刻： 1行目の時刻は CONGESTION_TZ（無ければローカル）で書く記録用である。
 #   ゲートの判定は、ファイルの更新時刻（手動ホールドでは初回観測時刻）で
 #   行う。on-manual の時刻に時差を付けない時は、ゲートが CONGESTION_TZ の
@@ -29,7 +29,22 @@ set -eu
 # 時刻印は CONGESTION_TZ があればそのタイムゾーン、無ければローカルで書く
 # （見張り・ゲート・db_marker.sh と同じ決め方）
 tzdate() { if [ -n "${CONGESTION_TZ:-}" ]; then TZ="$CONGESTION_TZ" date "$@"; else date "$@"; fi; }
-FLAG="${GATE_SURGE_HOLD:-${CONGESTION_STATE_DIR:-$(dirname "$0")/congestion-state}/SURGE_HOLD}"
+_default_state_dir() {
+  case "${XDG_STATE_HOME:-}" in
+    /*) printf '%s\n' "${XDG_STATE_HOME%/}/congestion-control"; return ;;
+  esac
+  _home="${HOME:-}"
+  if [ -z "$_home" ] && command -v getent >/dev/null 2>&1; then
+    _home="$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6 || true)"
+  fi
+  if [ -n "$_home" ]; then
+    printf '%s\n' "${_home%/}/.local/state/congestion-control"
+  else
+    printf '%s\n' "$(dirname "$0")/congestion-state"
+  fi
+}
+STATE_DIR="${CONGESTION_STATE_DIR:-$(_default_state_dir)}"
+FLAG="${GATE_SURGE_HOLD:-$STATE_DIR/SURGE_HOLD}"
 case "${1:-status}" in
   on)
     # 既存の手動ホールドを、自動解除の対象へ無警告で格下げしない。手動
