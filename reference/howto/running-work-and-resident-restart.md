@@ -1,5 +1,10 @@
 # 既に走っている処理の抑制と常駐プロセス自動再起動の検証手順
 
+> **In English (3-line summary)**
+> - **Problem:** Gates and start checks only stop new work, so jobs already running keep the load high, and auto-restarting a shared resident process can report exit code 0 and an active service while sessions are silently lost.
+> - **Solution:** Always run heavy local work at lowered OS priority, have batch jobs re-read the level between batches and retreat after recording their progress, and before enabling auto-restart run a 7-step verification that confirms, item by item, that the resident state came back.
+> - **Evidence:** After a stop flag was set at level 3, no new dispatch needed stopping yet running jobs kept the load up; in a manual restart test, exit code, service state, and network route were all normal and free memory recovered from about 14% to about 19%, but one of two resident sessions had not come back ([BACKTEST.md](../../BACKTEST.md) 1-2 and 1-4).
+
 > **独立した how_to 単位（`congestion-control`：既に走っている処理・常駐プロセスの自動再起動を有効にする時）** — 仕組み全体を入れず、この単位だけでも参照・適用できる。特に後半の「自動再起動を有効化する前の7手順」は、常駐ブラウザや共有ワーカーを持つあらゆる環境で単独引用できる。本文中のコマンドや指標名（`nice`/`ionice`・`MemAvailable`・`is-active` 等）は Linux 環境での具体例であり、他 OS では同等の優先度制御・メモリ指標・サービス確認手段へ読み替える。本スキルの段階（level）・ブリーフ・ゲートを導入していない環境では、それぞれ自環境の混雑指標・状態確認・実行中処理の有無へ読み替えて適用する（基本用語は [`SKILL.md`](../../SKILL.md) を参照）。
 
 ---
@@ -8,6 +13,14 @@
 
 - **段階上昇時に既に走っている処理が止まらない**：ゲートも開始時チェックも「新しく始めない」側しか扱えない。混雑が起きて停止フラグを置いた時点で既に走っている重いローカル処理や長いバッチが負荷を出し続ける。
 - **共有常駐プロセスの自動再起動で状態が無言で欠ける**：メモリが駆動する型の混雑で、常駐ブラウザや共有ワーカーを自動再起動するようにしたところ、終了コードは 0・サービスも稼働中なのに、ログイン済みタブや常駐セッションが復帰せず無言で失われる。
+
+---
+
+## 最小形（今日これだけやる）
+
+1. **今日入れる1手**：最も重いローカル実行コマンド1つを、OS の優先度引き下げ付き固定ラッパー（例：Linux の `nice -n 15 ionice -c3`）経由に変え、長いバッチなら1波ごとの記帳と混雑時の自主撤退だけ入れる。
+2. **確かめる印**：その重い処理の実行中に対話応答が詰まらず、バッチを途中で止めても記帳済みの位置から二重作成なしで再開できることを確認する。
+3. **今日まだ要らないもの**：常駐プロセスの自動再起動の有効化（導入する場合は別途、人の監視下で7手順を通すまで無人化しない）は後回しでよい。
 
 ---
 
