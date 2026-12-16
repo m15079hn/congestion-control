@@ -98,8 +98,8 @@
 #
 # 環境変数（導入先に合わせて設定する。一覧は reference/impl-linux-python.md の「環境変数一覧」表が正）：
 #   CONGESTION_STATE_DIR  状態・記録・フラグの置き場
-#                         （既定はこの台本のあるフォルダの congestion-state。
-#                         カレントディレクトリ基準ではない。絶対パス推奨）
+#                         （既定はリポジトリ外の $XDG_STATE_HOME/congestion-control、
+#                         未設定時は ~/.local/state/congestion-control。絶対パス推奨）
 #   HOOK_LOG_DIR          定期実行ジョブの実行ログ（JSONL）の置き場
 #   BRIEF_DIR             ブリーフの出力先（既定は状態フォルダ）
 #   RECOVERY_HOOK_ID      S1 で数える復旧用ジョブの ID
@@ -146,14 +146,27 @@ def _tz():
         try:
             return ZoneInfo(name)
         except Exception:
-            pass
+            print(f"警告: CONGESTION_TZ の値 {name!r} が不正なためホストのローカル時刻を使う",
+                  file=sys.stderr)
     return datetime.now().astimezone().tzinfo
 
 
 JST = _tz()  # 変数名は互換のため残すが、実体は導入先のタイムゾーン
+def _default_state_dir():
+    """既定の状態フォルダ（リポジトリ外）。
+    $XDG_STATE_HOME（絶対パス時）または ~/.local/state 配下の congestion-control を使う。"""
+    xdg = os.environ.get("XDG_STATE_HOME", "")
+    if xdg and os.path.isabs(xdg):
+        return os.path.join(xdg, "congestion-control")
+    home = os.path.expanduser("~")
+    if home and home != "~":
+        return os.path.join(home, ".local", "state", "congestion-control")
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "congestion-state")
+
+
 HOME = os.path.expanduser("~")
 LOG_DIR = os.environ.get("HOOK_LOG_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "hook-logs"))
-STATE_DIR = os.environ.get("CONGESTION_STATE_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "congestion-state"))
+STATE_DIR = os.environ.get("CONGESTION_STATE_DIR") or _default_state_dir()
 STATE_FILE = os.path.join(STATE_DIR, "congestion_state.json")
 LOG_FILE = os.path.join(STATE_DIR, "congestion.log")
 BRIEF_DIR = os.environ.get("BRIEF_DIR", STATE_DIR)
@@ -973,7 +986,15 @@ def _run_normal(now_fn):
     st.update(s0_new)
 
     # ---- ヒステリシス付きの段階遷移 ----
-    prev_level = int(st.get("level") or 0)
+    raw_prev_level = st.get("level")
+    if (isinstance(raw_prev_level, int) and not isinstance(raw_prev_level, bool)
+            and raw_prev_level in LEVEL_NAMES):
+        prev_level = raw_prev_level
+    else:
+        prev_level = 0
+        result["info"].append(
+            f"状態ファイルの前回 level が欠損または不正（{raw_prev_level!r}）のため 0 として継続"
+        )
     raw = result["raw_level"]
     prev_oom = st.get("prev_oom")
     oom_delta = 0
