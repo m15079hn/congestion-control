@@ -8,10 +8,25 @@
 # 形式： 状態フォルダの DB_EXHAUSTION_MARKER へ「ISO時刻 記録元 メモ」を
 #   1行追記する。24時間より古い行は実行時に掃除する（ファイルは小さいまま）。
 # 置き場： 環境変数 MARKER_DB_PATH、無ければ CONGESTION_STATE_DIR、
-#   無ければこの台本のあるフォルダの congestion-state/DB_EXHAUSTION_MARKER。
+#   無ければ $XDG_STATE_HOME/congestion-control（未設定時は ~/.local/state/congestion-control）配下の DB_EXHAUSTION_MARKER。
 # 時刻： 環境変数 CONGESTION_TZ があればそのタイムゾーン、無ければローカル。
 set -eu
-MARKER="${MARKER_DB_PATH:-${CONGESTION_STATE_DIR:-$(dirname "$0")/congestion-state}/DB_EXHAUSTION_MARKER}"
+_default_state_dir() {
+  case "${XDG_STATE_HOME:-}" in
+    /*) printf '%s\n' "${XDG_STATE_HOME%/}/congestion-control"; return ;;
+  esac
+  _home="${HOME:-}"
+  if [ -z "$_home" ] && command -v getent >/dev/null 2>&1; then
+    _home="$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6 || true)"
+  fi
+  if [ -n "$_home" ]; then
+    printf '%s\n' "${_home%/}/.local/state/congestion-control"
+  else
+    printf '%s\n' "$(dirname "$0")/congestion-state"
+  fi
+}
+STATE_DIR="${CONGESTION_STATE_DIR:-$(_default_state_dir)}"
+MARKER="${MARKER_DB_PATH:-$STATE_DIR/DB_EXHAUSTION_MARKER}"
 mkdir -p "$(dirname "$MARKER")"
 # 時刻印と掃除の切り目は、同じタイムゾーンで作る（片方だけホストの
 # 地方時で作ると、行頭の文字列比較で切り目が数時間ずれる）
