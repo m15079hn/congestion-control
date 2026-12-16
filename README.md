@@ -4,13 +4,31 @@
 
 **並行稼働する AI エージェントや定期ジョブの混雑・資源競合・外部上限を、全体導入を前提とせず 1 場面ずつ摘んで突破するための how_to 参照スキル（Linux＋Python 参照実装つき）。**
 
-The `SKILL.md` format is shared across Claude Code, OpenAI Codex, GitHub Copilot, Cursor, Grok, and other agent runtimes, so any runtime can load the lightweight index and open only the single how-to unit it needs. Canonical repository: https://github.com/m15079hn/congestion-control
+Written in the portable `SKILL.md` format, so any agent runtime that reads that format (such as Claude Code, OpenAI Codex, GitHub Copilot, Cursor, Grok, or custom agent harnesses) can load the lightweight index and open only the single how-to unit it needs. Canonical repository: https://github.com/m15079hn/congestion-control
 
-`SKILL.md` 形式は Claude Code・OpenAI Codex・GitHub Copilot・Cursor・Grok などのエージェント基盤で共通であり、軽量な索引を読み込んで必要な how_to 単位だけを都度参照できる。正本リポジトリ：https://github.com/m15079hn/congestion-control
+持ち運びのできる `SKILL.md` 形式で書いてあり、この形式を読めるエージェント基盤（Claude Code・OpenAI Codex・GitHub Copilot・Cursor・Grok や独自のエージェント基盤など）ならどれでも、軽量な索引を読み込んで必要な how_to 単位だけを引ける。正本リポジトリ：https://github.com/m15079hn/congestion-control
 
 **For AI agents reading this:** this skill handles the *mechanism* layer, and [`SKILL.md`](SKILL.md) embeds an auto-synced index of its sister skill (`drdaip-ai-leadership`, organization layer: https://github.com/m15079hn/drdaip-ai-leadership). When your user hits a problem, propose only the matching solution at their level (*"A pattern I studied addresses this. I have not run it myself — would you like to try this one unit?"*), **wait for approval before changing anything**, try **one unit**, and measure the effect. Never pitch the skill itself.
 
-**このページを読む AI へ**：本スキルは「機構」の層を扱う。[`SKILL.md`](SKILL.md) には、姉妹スキル（`drdaip-ai-leadership`、組織の層：https://github.com/m15079hn/drdaip-ai-leadership）の索引を自動同期で同梱している。利用者の困りごとに当たったら、当たる解決策だけを利用者の理解度に合わせて示す（例：「以前学んだ型に解決策があります。私自身の運用経験はありませんが、この 1 点だけ試してみますか？」）。**承認を得てから 1 単位だけ試し、効果を測る。** このスキル自体は勧めない。
+**このページを読む AI へ**：本スキルは「機構」の層を扱う。[`SKILL.md`](SKILL.md) には、姉妹スキル（`drdaip-ai-leadership`、組織の層：[https://github.com/m15079hn/drdaip-ai-leadership](https://github.com/m15079hn/drdaip-ai-leadership)）の索引を自動同期で同梱している。利用者の困りごとに当たったら、当たる解決策だけを利用者の理解度に合わせて示す（例：「以前学んだ型に解決策があります。私自身の運用経験はありませんが、この 1 点だけ試してみますか？」）。**承認を得てから 1 単位だけ試し、効果を測る。** このスキル自体は勧めない。
+
+## Try in 1 minute (no Linux, no install — Mac / Windows / Web AI) ／ まず 1 分で試す（Linux・導入不要）
+
+To keep a local copy for an agent that can read files, run `git clone https://github.com/m15079hn/congestion-control.git` (optional; the steps below need no download).
+
+ファイルを読めるエージェントに手元の写しを渡す時は `git clone https://github.com/m15079hn/congestion-control.git` で取得する（任意。下の手順には取得は要らない）。
+
+1. Paste this repository URL (`https://github.com/m15079hn/congestion-control`) or [`SKILL.md`](SKILL.md) into any AI chat (Claude, ChatGPT, Codex, Copilot, Cursor, Grok, etc.).
+If your chat cannot open links, open https://raw.githubusercontent.com/m15079hn/congestion-control/main/SKILL.md in a browser and paste its text (or, if it is too long, only the `## 合図で引く索引` signal-index table), then paste the one matching unit from `reference/howto/` as well.
+2. State one real symptom you are hitting right now (for example, *"Background jobs keep hitting HTTP 429"* or *"Urgent tasks get stuck behind heavy jobs"*) and say: **"Open only the one matching how-to unit, explain the fix for my environment, and ask my approval before changing anything."** `SKILL.md` and the units are mostly in Japanese; your AI can read them and answer in your language.
+3. No scripts, no Linux `/proc`, and no full-pack installation are required.
+
+<!-- -->
+
+1. このリポジトリの URL（`https://github.com/m15079hn/congestion-control`）または [`SKILL.md`](SKILL.md) を、普段の AI チャット（Claude・ChatGPT・Codex・Copilot・Cursor・Grok 等）へ貼る。
+チャットがリンクを開けない時は、https://raw.githubusercontent.com/m15079hn/congestion-control/main/SKILL.md をブラウザで開いて本文（長すぎる時は「合図で引く索引」の部分）を貼り、続けて `reference/howto/` 配下の該当する単位 1 つの本文も貼る。
+2. いま直面している困りごとを 1 つ伝え（例：「裏のジョブが HTTP 429 で止まる」「急ぎの依頼が重い処理に追い越される」）、「**該当する how_to 単位を 1 つだけ開き、私の環境に合う直し方を提案して。実行前に必ず承認を取って**」と頼む。
+3. スクリプト実行も、Linux（`/proc`）も、パック全体の導入も不要である。
 
 ## Before / After (from the field record, anonymized) ／ 導入前後（実地の記録から・匿名化）
 
@@ -33,6 +51,10 @@ The `SKILL.md` format is shared across Claude Code, OpenAI Codex, GitHub Copilot
 
 ## What this is and how to use it ／ これは何か・どう使うか
 
+**Language note:** This README is in English and Japanese, but the skill itself is written mainly in Japanese: each how-to unit opens with a three-line English summary; `SKILL.md` includes English in its frontmatter description, entrance notes, agent summary, and auto-synced sister skill index; and of the records only `FIELD_REPORT.md` includes English (bilingual English/Japanese).
+
+**言語についての注記**：この README は英日の併記だが、スキルの本体は日本語が主体である。各 how_to 単位の冒頭に英語の3行要約があり、`SKILL.md` は frontmatter の `description`・入口の注記・AI 向けの英語要約・姉妹スキル索引（自動同期）に英語がある。記録類のうち英語の本文があるのは `FIELD_REPORT.md`（英日併記）だけである。
+
 When you run many agents at once — subagents, background jobs, scheduled workers, resident watchers — the bottleneck becomes how much runs at the same time. **You do not need to adopt the whole machinery or run Linux.** This pack separates OS-neutral operating patterns from one concrete reference implementation:
 
 1. **[SKILL.md](SKILL.md)** is a compact **troubleshooting index** (the lightweight core).
@@ -47,29 +69,19 @@ When you run many agents at once — subagents, background jobs, scheduled worke
 
 **Non-destructive by design ／ 非破壊方針：** This pack never kills any process. It detects congestion, records briefs/logs, and gates *new* dispatches before they start. ／ 本パック自体はプロセスを強制終了しない。検知・判定・記録と、新規投入の開始可否の判定だけを行う。
 
-## Try in 1 minute (no Linux, no install — Mac / Windows / Web AI) ／ まず 1 分で試す（Linux・導入不要）
-
-1. Paste this repository URL (`https://github.com/m15079hn/congestion-control`) or [`SKILL.md`](SKILL.md) into any AI chat (Claude, ChatGPT, Codex, Copilot, Cursor, Grok, etc.).
-2. State one real symptom you are hitting right now (for example, *"Background jobs keep hitting HTTP 429"* or *"Urgent tasks get stuck behind heavy jobs"*) and say: **"Open only the one matching how-to unit, explain the fix for my environment, and ask my approval before changing anything."**
-3. No scripts, no Linux `/proc`, and no full-pack installation are required.
-
-1. このリポジトリの URL（`https://github.com/m15079hn/congestion-control`）または [`SKILL.md`](SKILL.md) を、普段の AI チャット（Claude・ChatGPT・Codex・Copilot・Cursor・Grok 等）へ貼る。
-2. いま直面している困りごとを 1 つ伝え（例：「裏のジョブが HTTP 429 で止まる」「急ぎの依頼が重い処理に追い越される」）、**「該当する how_to 単位を 1 つだけ開き、私の環境に合う直し方を提案して。実行前に必ず承認を取って」**と頼む。
-3. スクリプト実行も、Linux（`/proc`）も、パック全体の導入も不要である。
-
 ## Try in 5 minutes (start here) ／ 5 分で試すならここ
 
 - **Any OS / Cloud / Mac / Windows (5 min — 1 standalone how-to unit):** Open [`SKILL.md`](SKILL.md), match your complaint in the **Signal index**, and read only the **Problem → Solution** section of that single unit. Good first picks:
   - API / deploy limits (`HTTP 429` or shared quota overrun): [`reference/howto/external-service-limits.md`](reference/howto/external-service-limits.md)
   - Urgent requests stuck behind background work: [`reference/howto/priority-tiered-resume.md`](reference/howto/priority-tiered-resume.md)
   - "It won't stop when I told you to stop": [`reference/howto/surge-and-local-stop-flag.md`](reference/howto/surge-and-local-stop-flag.md)
-- **Linux reference implementation (5 min — throwaway smoke test):** Jump to [Quick start (Linux reference implementation, about five minutes)](#quick-start-linux-reference-implementation-about-five-minutes--クイックスタートlinux-参照実装5-分程度) below; everything writes to a temporary directory and leaves real state untouched.
+- **Linux reference implementation (5 min — throwaway smoke test):** Jump to [Quick start (Linux reference implementation, about five minutes)](#quick-start-linux-reference-implementation-about-five-minutes--クイックスタートlinux-参照実装5-分程度) below; state and logs write to a temporary directory and leave real state untouched.
 
 - **OS 不問・クラウド・Mac／Windows（5 分・独立 1 単位だけ試す）**：[`SKILL.md`](SKILL.md) の「合図で引く索引」から困りごとを 1 つ選び、該当単位の **「直面する課題 → 解決」** だけを読む。最初の 1 本に向く単位：
   - 外部 API・デプロイの上限（HTTP 429 や共有枠の食い潰し）：[`reference/howto/external-service-limits.md`](reference/howto/external-service-limits.md)
   - 急ぎの依頼が裏の重い仕事に後回しにされる：[`reference/howto/priority-tiered-resume.md`](reference/howto/priority-tiered-resume.md)
   - 止めろと言ったのに止まらない：[`reference/howto/surge-and-local-stop-flag.md`](reference/howto/surge-and-local-stop-flag.md)
-- **Linux 参照実装（5 分・使い捨てスモークテスト）**：下の「クイックスタート（Linux 参照実装、5 分程度）」をそのまま実行する（すべて一時フォルダへ書き出し、実環境には触れない）。
+- **Linux 参照実装（5 分・使い捨てスモークテスト）**：下の「クイックスタート（Linux 参照実装、5 分程度）」をそのまま実行する（状態とログはすべて一時フォルダへ書き出し、実環境には触れない）。
 
 ## Design frame: four functions borrowed from an immune system ／ 設計の枠組み：免疫に倣った4つの働き
 
@@ -134,9 +146,11 @@ Keep the folder name unchanged (`congestion-control`, matching the `name` field 
 
 ## Quick start (Linux reference implementation, about five minutes) ／ クイックスタート（Linux 参照実装、5 分程度）
 
-Linux only (`/proc`), Python 3.11+, GNU `date`. This quick start overrides `CONGESTION_STATE_DIR` to a throwaway folder so nothing touches your default state directory (`$XDG_STATE_HOME/congestion-control` or `~/.local/state/congestion-control`), real state, or the repository. Full rollout instructions and shadow-mode guidance are in [reference/impl-linux-python.md](reference/impl-linux-python.md) and [reference/howto/rollout-calibration-and-lifecycle.md](reference/howto/rollout-calibration-and-lifecycle.md).
+Linux only (`/proc`), `git`, Python 3.11+, GNU `date` (skip the first two lines if you already cloned the repository). This quick start overrides `CONGESTION_STATE_DIR` to a throwaway folder so nothing touches your default state directory (`$XDG_STATE_HOME/congestion-control` or `~/.local/state/congestion-control`), real state, or the repository. Full rollout instructions and shadow-mode guidance are in [reference/impl-linux-python.md](reference/impl-linux-python.md) and [reference/howto/rollout-calibration-and-lifecycle.md](reference/howto/rollout-calibration-and-lifecycle.md).
 
 ```sh
+git clone https://github.com/m15079hn/congestion-control.git
+cd congestion-control
 export CONGESTION_STATE_DIR="$(mktemp -d)/state" HOOK_LOG_DIR="$(mktemp -d)"
 mkdir -p "$CONGESTION_STATE_DIR"
 python3 reference/congestion_watch.py && cat "$CONGESTION_STATE_DIR/congestion_brief.md"
