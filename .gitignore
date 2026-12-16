@@ -1,0 +1,7 @@
+# Reference implementation runtime state (if placed inside the repository)
+reference/congestion-state/
+reference/hook-logs/
+
+# Python bytecode caches
+__pycache__/
+*.py[cod]
