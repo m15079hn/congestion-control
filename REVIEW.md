@@ -346,7 +346,7 @@
   - `rollout-calibration-and-lifecycle.md`（実行場所別読み替え・影運用・5 観点定期点検・縮小から退役）
 - `reference/impl-linux-python.md`：Linux＋Python 参照実装ガイド（前提・資源見張り要求仕様・ログスキーマ・CLI／終了コード・導入 8 手順・クイックスタート・全環境変数）。
 - 参照実装・補助台本・雛形：`reference/congestion_watch.py`、`reference/concurrency_gate.py`、`reference/start_check.sh`、`reference/surge_hold.sh`、`reference/db_marker.sh`、`reference/core_keys.example.txt`、`reference/hook_log.example.jsonl`、`reference/brief.example.md`、`reference/brief.example.json`。
-- 配布・検証アーカイブ：`README.md`、`LICENSE`、`BACKTEST.md`、`FIELD_REPORT.md`、`REVIEW.md`。
+- 配布・検証アーカイブ：`README.md`、`LICENSE`、`.gitignore`、`BACKTEST.md`、`FIELD_REPORT.md`、`REVIEW.md`。
 
 ## 第7回以降の主な変更と再点検への反映
 
@@ -361,6 +361,8 @@
 | 降格の影響の記述補完 | `early-detection-and-levels.md`、`concurrency-gate-and-classes.md`、`congestion_watch.py`（コメント） | level 1 以下への降格に伴い、開始時チェックで `--heavy` 以外の定期ジョブが再び許されること、`SURGE_HOLD` 未設置時は降格直後から上限で通ること、および level 3 の再開待ちは呼び出し側の規律でゲート自身は `resumecheck` を強制しないことを明記した |
 | 温まり中と S1 の24時間窓の区別 | `early-detection-and-levels.md`、`congestion_watch.py`（コメント） | 参照実装の `warming_up` 表示は短期集計窓の約1時間で外れるが、S1 の24時間窓は24時間経過するまで埋まらない旨を明記した |
 | 秘匿・一般化の追加是正 | `early-detection-and-levels.md`、本記録 | 標本数下限と平常時流量の比率記述（流量の逆算材料）を削除し、本記録内の除去済み内部呼称・業務表現の再掲および第3回の運用構成の詳細を一般化した |
+| 再開判定の既定を都度評価へ転換 | `concurrency_gate.py`、`priority-tiered-resume.md`、`impl-linux-python.md`、`BACKTEST.md`（旧版の注記） | 持続の窓を既定で課す形をやめ、最新の判定記録で都度評価する形を既定とした。再設置が続いた時だけ、見張りの周期の倍数で持続の窓を課す（初回10倍、連続で倍、上限40倍）。旧版での実地記録には旧版である旨を注記した |
+| 状態フォルダの既定をリポジトリ外へ | `concurrency_gate.py`・`congestion_watch.py`・シェル3本、`impl-linux-python.md`、`README.md`、`.gitignore`（新設） | 既定を `$XDG_STATE_HOME/congestion-control`（未設定時は `~/.local/state/congestion-control`）とし、素の実行でスキルのフォルダ内へ状態ファイルが生じないようにした |
 
 ## 反映後に行った検証
 
