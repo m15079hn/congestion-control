@@ -1,5 +1,10 @@
 # 混雑の早期検知・4段階判定・閾値の較正
 
+> **In English (3-line summary)**
+> - **Problem:** Stopping work only after responses fail is too late, and detection is misled by single spikes, triggers that need every condition at once, empty warm-up windows, and thresholds borrowed from another host.
+> - **Solution:** Grade congestion into four levels (0–3) from local leading signals (S0–S6) with persistence and compound conditions, raise at once but lower only after consecutive lower readings, treat signals without history as unknown, do not trust levels during warm-up, and recalibrate default thresholds against your own normal-day and incident data.
+> - **Evidence:** Replaying a real incident, the level reached 1 about 65 minutes and 2 about 56 minutes before failures surfaced, and normal-day replays produced no false level 2 or higher ([BACKTEST.md](../../BACKTEST.md) sections 1–2); this shows detection lead time only, not that the gate prevents harm.
+
 > **独立した how_to 単位（`congestion-control`：信号と段階判定・閾値の較正）** — 仕組み全体を入れず、この単位だけでも参照・適用できる。OS・実行環境を問わず設計原理として使える（信号表中の `load5` や OOM kill 等の具体名は Linux 参照実装の例であり、他 OS では同等の CPU 負荷指標・メモリ不足終了イベントへ読み替える。Linux＋Python による具体実装は [`reference/impl-linux-python.md`](../impl-linux-python.md) に分離している）。
 
 ---
@@ -10,6 +15,14 @@
 - **単発スパイクや単独条件の穴**：1点の跳ね上がりで警報が境界点滅する一方、複数条件の AND でしか発動しない遮断は、片方だけが悪化する型の事故で一度も発動しない。
 - **「履歴が無い」「起動直後」を正常と誤認する**：過去ログに残らない信号や、初回起動から集計窓が埋まる前の 0 値を「兆候なし（安全）」と誤読して投入を増やしてしまう。
 - **他環境の閾値をそのまま流用する**：ホストのコア数・物理メモリ・平常時の流量に合わない固定閾値のせいで、平常日に常時警告が鳴るか、実事故で一度も届かない。
+
+---
+
+## 最小形（今日これだけやる）
+
+1. **今日入れる1手**：平常日の1日だけ、CPU 負荷（例：Linux の `load5`）と空きメモリ比率を数分おきに記録し、自環境の平常上限と「コア数×2（light の仮置き）」を比べる（Linux なら [`congestion_watch.py`](../congestion_watch.py) を記録だけで回す）。
+2. **確かめる印**：平常日に light が常時鳴らず、かつ見張りの更新時刻が鮮度上限（既定 600 秒）より短い間隔で前進していることをログで確認する。
+3. **今日まだ要らないもの**：S0〜S6 全信号の接続、同時実行ゲートの強制適用、過去ログのバックテスト再実施は後回しでよい。
 
 ---
 
@@ -40,9 +53,9 @@
 | 段階 | 意味 | 応答 |
 |---|---|---|
 | level 0（normal） | 兆候なし | 記録のみ |
-| level 1（light） | 軽い兆候 | ブリーフへ明記。非核の上限は N0 の半分に下がる。開始時チェックの `--heavy` は見送る |
+| level 1（light） | 軽い兆候 | ブリーフへ明記。非核の上限は N0 の半分に下がる。開始時チェックの重いジョブ（参照実装では `--heavy`）は見送る |
 | level 2（strong） | 強い兆候 | フラグを立て、推奨応答（一時停止候補・分散候補・並行波の抑制）を明記。非核の新規投入は上限0 |
-| level 3（escalate） | 運用者の対応が要る水準 | フラグ（強い兆候・運用者対応の両方）を立て、運用者へ上げる。強い兆候が続く間（`raw >= 2`）は level 3・非核上限0を維持し、強い兆候が3標本続けて消えた後（`raw <= 1`）に段階降格する。停止・待機中の仕事の再開は復旧条件（`resumecheck`）がそろうまで行わない（呼び出し側の規律であり、ゲート自身は `resumecheck` を強制しない） |
+| level 3（escalate） | 運用者の対応が要る水準 | フラグ（強い兆候・運用者対応の両方）を立て、運用者へ上げる。強い兆候が続く間（`raw >= 2`）は level 3・非核上限0を維持し、強い兆候が3標本続けて消えた後（`raw <= 1`）に段階降格する。停止・待機中の仕事の再開は復旧条件（参照実装では `resumecheck`）がそろうまで行わない（呼び出し側の規律であり、ゲート自身は復旧判定を強制しない） |
 
 判定の作法として守る点：
 
@@ -56,7 +69,7 @@
 
 ### 閾値の較正（原則）
 
-参照実装の閾値は全て「調整可能な既定値」である。そのまま使うのではなく、導入先の平常日の実測分布と照らして置き直すことを前提とする。変更箇所は、見張り側は `congestion_watch.py` の `TH` 辞書、ゲート側は `concurrency_gate.py` の上限の導出であり、値を変えたら較正の根拠と一緒に記録に残す（実装上の詳細は [`reference/impl-linux-python.md`](../impl-linux-python.md)）。
+参照実装の閾値は全て「調整可能な既定値」である。そのまま使うのではなく、導入先の平常日の実測分布と照らして置き直すことを前提とする。参照実装での変更箇所は、見張り側は `congestion_watch.py` の `TH` 辞書、ゲート側は `concurrency_gate.py` の上限の導出であり、値を変えたら較正の根拠と一緒に記録に残す（実装上の詳細は [`reference/impl-linux-python.md`](../impl-linux-python.md)）。
 
 - 参照実装の既定値は、開発側の小規模な単一ホストの実測から置いたものである。他の環境でそのまま正しいとは限らない。既定値は「較正するまでの仮置き」として扱い、ブリーフと設計記録に、仮置きのままの値を明記する。
 - まず平常日（事故の無い日）の信号値を数日分取り、その上限を上回る水準に light を置く。平常日に常時当たる閾値は、警告の意味を持たない。
@@ -65,7 +78,7 @@
 - ブラウザ肥大の閾値は、物理メモリ比（light = 70%、strong = 90%）を既定とし、常駐ブラウザの常態サイズの実測と照らして確かめる。物理メモリの量が取れない時は S4 を判定から外し、固定の量では判定しない。常態が変われば（タブ構成の変化等）見直す。
 - 空きメモリ比率の下限（再開判定の 15% と、S4 の補助の 12%）は、平常日の level 0 の標本の分布から置き直す。開発側では、level 0 の標本の約4分の1で、空きメモリ比率が 15% を下回っていた。固定の下限は、基準線の低いホストでは再開を止め続ける。
 - 標本数の下限（参照実装の既定は S2 の 50、S3 の 30）は、導入先の平常時に1時間・30分の窓へ流れる件数から決める（平常時の流量を十分に下回る水準を置き、平常時に判定が働くようにする）。小流量の環境では標本数が既定値に貯まらず S2／S3 による水準上昇が起きないことがあるため、平常時の実流量に合わせて標本数の下限（参照実装では `congestion_watch.py` の `TH` 辞書における `s2_min_n`／`s3_min_n`）を下げること。
-- 時間で書いた条件（escalate の10分持続、再開判定の直近15分、メモリの救済の60分、状態の鮮度600秒）は、見張りの周期（参照実装では約3分）を前提にしている。周期が違えば、周期の回数で換算し直す。標本が欠けた区間は、条件を満たしたとも満たさないとも数えず、確認できなかったとして扱う。
+- 時間で書いた条件（escalate の10分持続、再開判定の再設置とみなす間隔60分と再設置時の持続窓30分〜2時間、メモリの救済の60分、状態の鮮度600秒）は、見張りの周期（参照実装では約3分）を前提にしている。周期が違えば、周期の回数で換算し直す（参照実装の再開判定は `GATE_WATCH_INTERVAL_SEC` に実周期を渡せば自動で換算する）。標本が欠けた区間は、条件を満たしたとも満たさないとも数えず、確認できなかったとして扱う。
 - **実行周期と鮮度上限の制約（必須）**：見張りの実行周期は、鮮度上限（参照実装では `GATE_STATE_STALE_SEC`、既定600秒）未満でなければならない。実行周期がこの上限を超えると（例：15分周期の定期実行）、毎回間隔リセット（参照実装の `gap_reset`）が成立して持続・降格の数えが蓄積せず、段階が level 2／3 に固定されて降格に必要な連続回数へ永久に届かず、温まり中（`warming_up`）も外れない。対処は、実行周期を鮮度上限未満へ短くするか、`GATE_STATE_STALE_SEC`（鮮度上限）を周期より大きく取ることである（後者では、休止をまたいだ標本の扱いが緩むトレードオフがある）。
 - 方針の値（strong から escalate へ上げるまでの2時間、手動ホールドの最長2時間、統治系の登録の120分、第2区分の締めの間際2時間、定期点検の月1回）は、環境ではなく運用の選択である。選んだ値と理由を記録する。
 - 判定ログには信号値が毎回残る。数日分が溜まった時点で、平常域と照らして見直すのが較正の手順である。
