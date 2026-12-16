@@ -71,7 +71,7 @@ When you run many agents at once — subagents, background jobs, scheduled worke
 
 ## Try in 5 minutes (start here) ／ 5 分で試すならここ
 
-- **Any OS / Cloud / Mac / Windows (5 min — 1 standalone how-to unit):** Open [`SKILL.md`](SKILL.md), match your complaint in the **Signal index**, and read only the **Problem → Solution** section of that single unit. Good first picks:
+- **Any OS / Cloud / Mac / Windows (5 min — 1 standalone how-to unit):** Open [`SKILL.md`](SKILL.md), match your complaint in the **signal index** (`## 合図で引く索引` in `SKILL.md`), and read only the **Problem → Solution** section of that single unit. Good first picks:
   - API / deploy limits (`HTTP 429` or shared quota overrun): [`reference/howto/external-service-limits.md`](reference/howto/external-service-limits.md)
   - Urgent requests stuck behind background work: [`reference/howto/priority-tiered-resume.md`](reference/howto/priority-tiered-resume.md)
   - "It won't stop when I told you to stop": [`reference/howto/surge-and-local-stop-flag.md`](reference/howto/surge-and-local-stop-flag.md)
