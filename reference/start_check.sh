@@ -52,7 +52,8 @@
 #   （本台本は始めるかどうかを決めるだけで、走っているジョブは止めない）。
 #
 # 環境変数（パスは絶対パスで渡すこと）：
-#   CONGESTION_STATE_DIR    状態フォルダ（既定：台本のあるフォルダの congestion-state）。
+#   CONGESTION_STATE_DIR    状態フォルダ（既定：$XDG_STATE_HOME/congestion-control、
+#                           未設定時は ~/.local/state/congestion-control）。
 #                           START_CHECK_GATE を使う時は、ゲートと同じ状態フォルダを
 #                           指すよう、この変数を明示して渡すこと。
 #   BRIEF_DIR               ブリーフの置き場（既定：状態フォルダ）
@@ -102,7 +103,21 @@ done
 [ -n "$KEY" ] || usage
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-STATE_DIR="${CONGESTION_STATE_DIR:-$HERE/congestion-state}"
+_default_state_dir() {
+  case "${XDG_STATE_HOME:-}" in
+    /*) printf '%s\n' "${XDG_STATE_HOME%/}/congestion-control"; return ;;
+  esac
+  _home="${HOME:-}"
+  if [ -z "$_home" ] && command -v getent >/dev/null 2>&1; then
+    _home="$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6 || true)"
+  fi
+  if [ -n "$_home" ]; then
+    printf '%s\n' "${_home%/}/.local/state/congestion-control"
+  else
+    printf '%s\n' "$HERE/congestion-state"
+  fi
+}
+STATE_DIR="${CONGESTION_STATE_DIR:-$(_default_state_dir)}"
 BRIEF="${START_CHECK_BRIEF:-${BRIEF_DIR:-$STATE_DIR}/congestion_brief.json}"
 HOLD="${GATE_SURGE_HOLD:-$STATE_DIR/SURGE_HOLD}"
 STOP="${GATE_STOP_SWITCH:-$STATE_DIR/GLOBAL_STOP}"
@@ -114,8 +129,24 @@ STALE="${START_CHECK_STALE_SEC:-${GATE_STATE_STALE_SEC:-600}}"
 PY="${START_CHECK_PYTHON:-python3}"
 
 # 時刻印は CONGESTION_TZ があればそのタイムゾーン、無ければローカルで書く
-# （見張り・ゲート・surge_hold.sh・db_marker.sh と同じ決め方）
-tzdate() { if [ -n "${CONGESTION_TZ:-}" ]; then TZ="$CONGESTION_TZ" date "$@"; else date "$@"; fi; }
+# （見張り・ゲート・surge_hold.sh・db_marker.sh と同じ決め方）。
+# CONGESTION_TZ が不正な場合は標準エラーへ警告を出してホストのローカル時刻へ戻す。
+EFFECTIVE_TZ="${CONGESTION_TZ:-}"
+if [ -n "$EFFECTIVE_TZ" ]; then
+  _tz_rc=0
+  "$PY" -c 'import os, sys
+from zoneinfo import ZoneInfo
+name = os.environ.get("CONGESTION_TZ", "")
+try:
+    ZoneInfo(name)
+except Exception:
+    print(f"警告: CONGESTION_TZ の値 {name!r} が不正なためホストのローカル時刻を使う", file=sys.stderr)
+    sys.exit(42)' >/dev/null || _tz_rc=$?
+  if [ "$_tz_rc" -eq 42 ]; then
+    EFFECTIVE_TZ=""
+  fi
+fi
+tzdate() { if [ -n "$EFFECTIVE_TZ" ]; then TZ="$EFFECTIVE_TZ" date "$@"; else date "$@"; fi; }
 
 skip() {
   # 見送りの1行。時刻・作業キー・理由だけを出す。
