@@ -18,8 +18,8 @@
 #      通常の区分では扱えない仕事のための区分。印として有効なのは、
 #      運用者が対話の場で事前に登録したものだけである（govern サブ
 #      コマンドで gate_governance/ へ登録し、失効は TTL 付き）。
-#      登録がある申告は、停止スイッチ・手動ホールド・level 3 の時を
-#      除いて通し、上限の数にも数えない。登録が無い申告は「未登録の
+#      登録がある申告は、停止スイッチ・手動ホールド・level 3・段階が
+#      不明の時を除いて通し、上限の数にも数えない。登録が無い申告は「未登録の
 #      統治系の申告」として判定ログへ1行記録して拒否し、待ち列へも
 #      入れない。タスクファイルや指示文の中の文字列（例：先頭行の
 #      マーカー）だけで通す仕組みは作らない。文字列は誰でも書けるため、
@@ -45,22 +45,28 @@
 #        「追加で」止める。段階の上限そのものは、ホールドの有無に
 #        かかわらず常に効く（ホールドがある時だけ上限が外れると、
 #        止めたはずの場面で無制限に通る逆転が起きる）：
-#        ・負荷の区分が remote のもの: 通す（箱の中の段階では
-#          止めない。下記）。
-#        ・第1区分と、締めまで2時間以内の第2区分: ホールドの分岐では
-#          許可で返さず、通常の判定（段階の上限・上位区分の待ち）へ
-#          進める。
-#        ・第3区分・区分の印が無いもの・負荷の区分が heavy のもの:
-#          保持中は止める（後ろ倒しの負担は重要度の低い側へ寄せる）。
+#        ・負荷の区分が remote のもの: ホールド判定より前に分岐して
+#          通す（箱の中の段階では止めない。下記）。
+#        ・負荷の区分が heavy のもの: 優先順位の区分より先に判定し、
+#          保持中は止める（第1区分や締め2時間以内の第2区分でも
+#          heavy なら止める）。
+#        ・第1区分と、締めまで2時間以内の第2区分（いずれも heavy 以外）:
+#          ホールドの分岐では許可で返さず、通常の判定（段階の上限・
+#          上位区分の待ち）へ進める。締めが未指定・読めない・既に
+#          期限切れの第2区分は「2時間以内でない」側に倒して止める。
+#        ・第3区分・区分の印が無いもの: 保持中は止める（後ろ倒しの
+#          負担は重要度の低い側へ寄せる）。
 #      解除は手で消す運用ではなく、見張り（congestion_watch）の各回が
 #      autolift を呼び、再開判定（resumecheck --ignore-hold）の通過で
 #      自動で行う。通過したらフラグは
 #      SURGE_HOLD.lifted_<YYMMDD_HHMM>_auto へ改名され、判定ログと
 #      イベントログ（gate_events.jsonl）へ記録が残る。
-#      再設置の窓：前回の自動解除から REINSTALL_WINDOW_SEC（既定
-#      60分）以内に再設置されたホールドは、次の自動解除に60分の窓を
-#      要する。以後は再設置が連続するたびに倍にし、上限は120分。
-#      間隔が空いた再設置では既定の30分へ戻る。
+#      再設置の窓：既定は都度評価（窓 0）。前回の自動解除から
+#      REINSTALL_WINDOW_SEC（既定は見張りの周期の20倍。周期3分なら60分）
+#      以内に再設置されたホールドに限り、次の自動解除に持続の窓を課す
+#      （初回は見張りの周期の10倍〔周期3分なら30分〕、以後は再設置が
+#      連続するたびに倍にし、上限は見張りの周期の40倍〔周期3分なら
+#      120分＝約2時間〕）。間隔が空いた再設置では都度評価（窓 0）へ戻る。
 #   4. 混雑の段階（congestion_state.json の level）ごとの上限：
 #      通常の区分は level 0 → N0（環境変数 GATE_CAP_L0、未指定なら
 #      コア数）、level 1 → N0 の半分（切り捨て、最低1）、level 2 → 0、
@@ -80,7 +86,8 @@
 #      不明」として、箱の中の非核（local・heavy・区分の印が無いもの）
 #      を拒否する（fail-closed）。remote 区分は箱の中の段階に依存
 #      しないため、段階不明・level 3 でも、停止スイッチ・手動
-#      ホールド・GATE_REMOTE_CAP・remote 同士の上位区分の待ちだけで
+#      ホールド・GATE_REMOTE_CAP（設定されている時は remote 同士の
+#      上位区分の待ちも含む。未設定なら上位区分の待ちは効かない）だけで
 #      判定する（見張りが止まっていても remote は止まらない）。
 #      見張りが止まると段階は古くなるため、鮮度を見ずに古い level を
 #      信じ続けないための扱いである。
@@ -97,10 +104,14 @@
 #   第1区分＝利用者が随時依頼したタスク、第2区分＝期限のある納品物、
 #   第3区分＝裏で回るだけの継続生産・定期の重い処理。
 #   上位区分（番号の小さい区分）の待ちが待ち列にある間は、スロットが
-#   空いていても下位区分を通さない。remote の待ちは remote 同士でのみ
-#   数え、箱の中の仕事を塞がない。拒否された acquire は待ち列へ
-#   自動で登録され（待ちの同一性は --qkey、省略時は --key）、許可
-#   された acquire は自分の待ち登録を自動で解除する。待ちの失効は
+#   空いていても下位区分を通さない。区分の印が無い仕事（--tier 未指定）も
+#   第3区分相当として上位区分（第1・第2区分）の待ちの判定を受ける
+#   （自動ホールド中と同じく最下位相当の扱いとし、無印が上位区分の待ちを
+#   追い越すのを防ぐ。ただし待ち列への自動登録は --tier 指定時のみ行う）。
+#   remote の待ちは remote 同士でのみ数え（GATE_REMOTE_CAP 設定時のみ
+#   効く）、箱の中の仕事を塞がない。拒否された --tier つき acquire は
+#   待ち列へ自動で登録され（待ちの同一性は --qkey、省略時は --key）、
+#   許可された --tier つき acquire は自分の待ち登録を自動で解除する。待ちの失効は
 #   --deadline（締めの時刻）優先、無ければ既定の TTL
 #   （QUEUE_DEFAULT_TTL_MIN、既定30分）であり、締めを過ぎた待ちが
 #   下位を塞ぎ続けることはない。待機するプロセスの PID を専用の
@@ -154,16 +165,17 @@
 #   concurrency_gate.py status
 #       現在の段階・上限・使用中スロット・フラグの有無・待ち列を表示する。
 #   concurrency_gate.py resumecheck [--ignore-hold] [--window-min <分>]
-#       並行波の再開条件を congestion.log の標本で判定する：
-#       level <= 1 は窓（既定30分）の全記録、load5 の上限は直近15分の
-#       標本だけ、MemAvailable の下限は現在値と直近3標本（見張りの
-#       周期が約3分なら約9分）で見る。古い標本の悪い値を、回復後の
-#       判定に引きずらないための扱いである。メモリの条件だけで
-#       不合格の時は、level 0 が max(60分, 窓) 続いていれば合格とする
-#       救済があるが、これは安全側を譲る判断であり、--ignore-hold
-#       （自動解除の判定）の時だけ有効とする。従来形の判定（キューの
-#       解禁判定を含む）には効かせない。救済を使う場合は、メモリの
-#       対処（常駐ブラウザの上限処置など）と対で使うこと。
+#       並行波の再開条件を判定する。既定は都度評価（--window-min 0）であり、
+#       その時点の実測（最新の判定記録の level <= 1、現在の load5 が上限未満、
+#       現在の MemAvailable が下限以上）だけで判定し、過去の窓の持続は求めない。
+#       --window-min に正の分数を渡した時（または再設置が続いた時の自動解除）は
+#       持続の窓を課し、窓の中の全ての判定記録が level <= 1 かつ窓に期待される
+#       標本数の半分以上がそろっていること（および現在の load5・MemAvailable）を
+#       求める。メモリの条件だけで不合格の時は、level 0 が見張りの周期の20回分
+#       （周期3分なら60分、窓が長ければ窓の長さ）続いていれば合格とする救済が
+#       あるが、これは安全側を譲る判断であり、--ignore-hold（自動解除の判定）の
+#       時だけ有効とする。キューの解禁判定には効かせない。救済を使う場合は、
+#       メモリの対処（常駐ブラウザの上限処置など）と対で使うこと。
 #       --ignore-hold を付けると停止フラグの存在自体は理由に数えない
 #       （自動解除の判定用。手動ホールドの有無は manual_hold で返す）。
 #       終了コード 0=再開可 / 3=まだ。
@@ -199,8 +211,10 @@
 # 窓を塞ぐため）。release は --run-id で1件だけを消す（キーだけの指定で全件を消さない）。
 # 時刻の読み：タイムゾーンを持たない時刻文字列（締め・until 等）は、
 # 設定したタイムゾーン（CONGESTION_TZ、既定はホストのローカル時刻）
-# の時刻として読む。ゲートと開始時チェックで読みをそろえること
-# （片方だけ端末の地方時で読むと、UTC 環境では9時間級のずれになる）。
+# の時刻として読む。CONGESTION_TZ に不正な値が渡された場合は標準エラーへ
+# 警告を出してホストのローカル時刻へ戻る。ゲートと開始時チェックで読みを
+# そろえること（片方だけ端末の地方時で読むと、UTC 環境では9時間級の
+# ずれになる）。
 # 記録：状態フォルダの concurrency_gate.log（JSONL、判定の全件。
 # 2000行を超えたら末尾1000行へ切り詰める）。
 # 環境変数の一覧は reference/impl-linux-python.md の「環境変数一覧」表を正とする。
@@ -227,13 +241,26 @@ def _tz():
         try:
             return ZoneInfo(name)
         except Exception:
-            pass
+            print(f"警告: CONGESTION_TZ の値 {name!r} が不正なためホストのローカル時刻を使う",
+                  file=sys.stderr)
     return datetime.now().astimezone().tzinfo
 
 
+def _default_state_dir():
+    """既定の状態フォルダ（リポジトリ外）。
+    $XDG_STATE_HOME（絶対パス時）または ~/.local/state 配下の congestion-control を使う。"""
+    xdg = os.environ.get("XDG_STATE_HOME", "")
+    if xdg and os.path.isabs(xdg):
+        return os.path.join(xdg, "congestion-control")
+    home = os.path.expanduser("~")
+    if home and home != "~":
+        return os.path.join(home, ".local", "state", "congestion-control")
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "congestion-state")
+
+
 TZ = _tz()  # 導入先のタイムゾーン（CONGESTION_TZ、既定はホストのローカル時刻）
-OPS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "congestion-state")
-STATE_DIR = os.environ.get("CONGESTION_STATE_DIR", OPS)
+OPS = _default_state_dir()
+STATE_DIR = os.environ.get("CONGESTION_STATE_DIR") or OPS
 CONGESTION_STATE = os.path.join(STATE_DIR, "congestion_state.json")
 CONGESTION_LOG = os.path.join(STATE_DIR, "congestion.log")
 SURGE_HOLD = os.environ.get("GATE_SURGE_HOLD", os.path.join(STATE_DIR, "SURGE_HOLD"))
@@ -297,12 +324,31 @@ def _remote_cap():
 
 
 REMOTE_CAP = _remote_cap()
+def _watch_interval_sec():
+    """見張りの実行周期（秒）。環境変数 GATE_WATCH_INTERVAL_SEC、既定 180 秒（3分）。"""
+    raw = os.environ.get("GATE_WATCH_INTERVAL_SEC", "")
+    try:
+        n = int(raw or 0)
+    except ValueError:
+        print(f"警告: GATE_WATCH_INTERVAL_SEC の値 {raw!r} が読めないため既定 180 秒を使う",
+              file=sys.stderr)
+        n = 0
+    if raw and n <= 0:
+        print(f"警告: GATE_WATCH_INTERVAL_SEC の値 {raw!r} が正の整数でないため既定 180 秒を使う",
+              file=sys.stderr)
+    return n if n > 0 else 180
+
+
+WATCH_INTERVAL_SEC = _watch_interval_sec()
+MEM_FALLBACK_CYCLES = 20     # メモリ単独救済の level 0 持続：見張りの周期の20回分（周期3分なら60分）
 STATE_STALE_SEC = int(os.environ.get("GATE_STATE_STALE_SEC", "600"))
 SLOT_MAX_AGE_SEC = int(os.environ.get("GATE_SLOT_MAX_AGE_SEC", str(6 * 3600)))
 QUEUE_DEFAULT_TTL_MIN = float(os.environ.get("GATE_QUEUE_TTL_MIN", "30"))
 GOV_DEFAULT_TTL_MIN = float(os.environ.get("GATE_GOVERNANCE_TTL_MIN", "120"))
 MANUAL_HOLD_MAX_SEC = int(os.environ.get("GATE_MANUAL_HOLD_MAX_SEC", str(2 * 3600)))
-REINSTALL_WINDOW_SEC = int(os.environ.get("GATE_REINSTALL_WINDOW_SEC", "3600"))
+REINSTALL_WINDOW_SEC = int(os.environ.get("GATE_REINSTALL_WINDOW_SEC", str(WATCH_INTERVAL_SEC * 20)))
+REINSTALL_BASE_CYCLES = 10   # 再設置1回目の持続窓：見張りの周期の10倍（周期3分なら30分）
+REINSTALL_MAX_CYCLES = 40    # 再設置の窓の上限：見張りの周期の40倍（周期3分なら120分＝約2時間）
 # 再開判定の閾値（既定値の根拠は開発側環境の実測：load5 の light 閾値は
 # コア数×2、MemAvailable の下限は 15%）
 RESUME_LOAD5_MAX = float(os.environ.get("GATE_RESUME_LOAD5_MAX", str(CORES * 2)))
@@ -447,6 +493,21 @@ def _read_slot(path):
         return None
 
 
+def _pid_alive(pid):
+    """PID の生存を返す。ESRCH（ProcessLookupError）のみ死亡確定とし、
+    他利用者所有の EPERM や想定外の OSError は生存扱い（fail-closed：
+    最大滞留時間／TTL に委ねる）で prune_slots と prune_queue を揃える。"""
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except (PermissionError, OSError):
+        return True
+
+
 def prune_slots():
     """死んだ PID・最大滞留時間超のスロットを除き、生きているスロット
     一覧を返す。除いたキーは action=sweep で判定ログへ残す。"""
@@ -458,18 +519,7 @@ def prune_slots():
         try:
             pid = int(slot.get("pid") or 0)
             started = _parse_ts(slot["started_at"])
-            alive = False
-            if pid > 0:
-                try:
-                    os.kill(pid, 0)
-                    alive = True
-                except PermissionError:
-                    # 他利用者所有の生存プロセスは EPERM を返すため生存扱い（prune_queue と整合）
-                    alive = True
-                except ProcessLookupError:
-                    alive = False
-                except OSError:
-                    alive = False
+            alive = _pid_alive(pid)
             age = (now_local() - started).total_seconds()
         except Exception:
             continue
@@ -545,16 +595,16 @@ def prune_queue():
                 ent = json.load(f)
             pid = ent.get("pid")
             if pid:
-                # 依頼したプロセスが死んだ待ちは、TTL を待たずに失効
                 try:
-                    os.kill(int(pid), 0)
-                except ProcessLookupError:
+                    pid_int = int(pid)
+                except (TypeError, ValueError):
+                    pid_int = 0
+                if pid_int > 0 and not _pid_alive(pid_int):
+                    # 依頼したプロセスが死んだ待ちは、TTL を待たずに失効
                     os.remove(path)
                     log_gate({"action": "sweep_queue", "key": ent.get("key"),
                               "reason": "待ちの PID が死んでいる"})
                     continue
-                except (PermissionError, OSError, ValueError):
-                    pass
             exp = _parse_ts(ent["expires_at"])
             if exp > now_local() and int(ent.get("tier") or 0) in (1, 2, 3):
                 live.append(ent)
@@ -651,20 +701,28 @@ def read_hold():
     try:
         st = os.stat(SURGE_HOLD)
     except FileNotFoundError:
-        # ホールドの不在を観測したら、初回観測の記録を空にする。同じ本文の
-        # ホールドを後日に置き直した時、過去の初回観測を引き継いで、置いた
-        # 時点で既に打ち切り済みになる（手動ホールドが黙って無効になる）
-        # ことを防ぐためである。
+        # ホールドの不在を観測したら、初回観測の記録と読めない until の
+        # 警告済み記録を空にする。同じ本文のホールドを後日に置き直した時、
+        # 過去の初回観測を引き継いで置いた時点で既に打ち切り済みになる
+        # （手動ホールドが黙って無効になる）こと、および「判定ログへ1行
+        # 残す」警告が再び出なくなることを防ぐためである。
         with _hold_state_lock():
             stt = load_hold_state()
+            changed = False
             if stt.get("manual_first_seen"):
                 stt["manual_first_seen"] = {}
+                changed = True
+            if stt.get("manual_unparseable_warned"):
+                stt["manual_unparseable_warned"] = []
+                changed = True
+            if changed:
                 save_hold_state(stt)
         return False, "", None
     except OSError as e:
         # 有無を確かめられない場合（参照の失敗・経路異常等）は不在に倒さず、
         # 手動ホールドとして扱う（_stop_switch_on と同じ fail-closed）。
-        # 不在を観測したわけではないため manual_first_seen も消さない。
+        # 不在を観測したわけではないため manual_first_seen および
+        # manual_unparseable_warned も消さない。
         text = ("release: manual until 9999-12-31T23:59:59+00:00\n"
                 f"stat_error: errno={e.errno}\n"
                 "状態を確認できないため、手動ホールドとして扱う（fail-closed）")
@@ -862,22 +920,27 @@ def governance_registered(key, qkey=None):
 
 def required_window_min(hold_installed):
     """このホールドの自動解除に要する回復窓（分）を返す。
-    前回の自動解除から REINSTALL_WINDOW_SEC 以内に再設置された
-    ホールドは60分、以後は連続するたびに倍（上限120分）。それ以外は
-    既定の30分。(窓, 連続回数) を返す。"""
+    既定は都度評価（窓 0）。前回の自動解除から REINSTALL_WINDOW_SEC
+    （既定は見張りの周期の20倍。周期3分なら60分）以内に再設置された
+    ホールドに限り持続の窓を課す：初回は見張りの周期の10倍（周期3分
+    なら30分）、以後は連続するたびに倍にし、上限は見張りの周期の40倍
+    （周期3分なら120分＝約2時間）。間隔が空いた再設置では都度評価
+    （窓 0）へ戻る。(窓, 連続回数) を返す。"""
     st = load_hold_state()
     last = st.get("last_auto_lift_at")
     if not last or hold_installed is None:
-        return 30, 0
+        return 0, 0
     try:
         last_dt = _parse_ts(last)
     except Exception:
-        return 30, 0
+        return 0, 0
     gap = (hold_installed - last_dt).total_seconds()
     if gap < 0 or gap > REINSTALL_WINDOW_SEC:
-        return 30, 0
+        return 0, 0
     streak = int(st.get("reinstall_streak") or 0) + 1
-    return min(60 * (2 ** (streak - 1)), 120), streak
+    cycles = min(REINSTALL_BASE_CYCLES * (2 ** (streak - 1)), REINSTALL_MAX_CYCLES)
+    win_min = max(1, round(WATCH_INTERVAL_SEC * cycles / 60))
+    return win_min, streak
 
 
 # ---------------------------------------------------------------- 判定
@@ -917,7 +980,7 @@ def evaluate_gate(core=False, key="", tier=None, qkey=None, load_class=None,
             return False, f"混雑の段階が不明（{level_note}）。安全側に倒して拒否", level, 0, used, extra
         if level >= 3:
             return False, "統治系でも level 3 では止める", level, 0, used, extra
-        return True, "統治系（登録済み）は level 3 以外では通す", level, None, used, extra
+        return True, "統治系（登録済み）は停止スイッチ・手動ホールド・level 3・段階不明の時を除いて通す", level, None, used, extra
     if _stop_switch_on():
         return False, "停止スイッチ（GLOBAL_STOP）がある", level, 0, used, extra
     if load_class == "remote":
@@ -930,11 +993,13 @@ def evaluate_gate(core=False, key="", tier=None, qkey=None, load_class=None,
             return (False,
                     f"SURGE_HOLD が手動ホールドとして置かれている（manual until {manual_until.isoformat(timespec='seconds')}）",
                     level, 0, used, extra)
-        if REMOTE_CAP is not None and tier is not None:
-            n, top = higher_wait(tier, exclude_qkey=qkey, remote=True)
+        if REMOTE_CAP is not None:
+            eff_tier = tier if tier is not None else 3
+            n, top = higher_wait(eff_tier, exclude_qkey=qkey, remote=True)
             if n:
+                self_label = f"第{tier}区分" if tier is not None else "区分の印が無い仕事（第3区分相当）"
                 return (False,
-                        f"上位区分（第{top}区分）の remote の待ちが {n} 件あるため、第{tier}区分は開始しない",
+                        f"上位区分（第{top}区分）の remote の待ちが {n} 件あるため、{self_label}は開始しない",
                         level, REMOTE_CAP, used, extra)
         if REMOTE_CAP is not None and used_remote >= REMOTE_CAP:
             return (False,
@@ -956,7 +1021,7 @@ def evaluate_gate(core=False, key="", tier=None, qkey=None, load_class=None,
             return False, "heavy 区分は SURGE_HOLD の保持中は通さない", level, 0, used, extra
         if tier == 2:
             if not _deadline_within(deadline, TIER2_DEADLINE_SEC):
-                return False, "第2区分は締めまで2時間以内でない（2時間超または期限切れ）ため SURGE_HOLD の保持中は止める", level, 0, used, extra
+                return False, "第2区分は締めまで2時間以内でない（未指定・読めない・2時間超または期限切れ）ため SURGE_HOLD の保持中は止める", level, 0, used, extra
         elif tier != 1:
             return False, "SURGE_HOLD が置かれている（自動解除の対象。第3区分と無印は保持中は止める）", level, 0, used, extra
         # 第1区分と、締めまで2時間以内の第2区分は、ホールドの分岐では
@@ -966,10 +1031,11 @@ def evaluate_gate(core=False, key="", tier=None, qkey=None, load_class=None,
         # の対象であることは追加情報へ残す。
         extra["hold_pass_through"] = True
     cap = CAPS.get(level, 0)
-    if tier is not None:
-        n, top = higher_wait(tier, exclude_qkey=qkey)
-        if n:
-            return False, f"上位区分（第{top}区分）の待ちが {n} 件あるため、第{tier}区分は開始しない", level, cap, used, extra
+    eff_tier = tier if tier is not None else 3
+    n, top = higher_wait(eff_tier, exclude_qkey=qkey)
+    if n:
+        self_label = f"第{tier}区分" if tier is not None else "区分の印が無い仕事（第3区分相当）"
+        return False, f"上位区分（第{top}区分）の待ちが {n} 件あるため、{self_label}は開始しない", level, cap, used, extra
     if used >= cap:
         return False, f"混雑 level {level} の非核上限 {cap} に達している（使用中 {used}）", level, cap, used, extra
     return True, f"level {level} の上限 {cap} の内側（使用中 {used}）", level, cap, used, extra
@@ -1119,7 +1185,7 @@ def cmd_tiercheck(args):
             elif args.tier == 3:
                 hold_reason = "SURGE_HOLD（自動解除の対象）の保持中は第3区分を止める"
             elif args.tier == 2 and not _deadline_within(args.deadline, TIER2_DEADLINE_SEC):
-                hold_reason = "第2区分は締めまで2時間以内でない（2時間超または期限切れ）ため SURGE_HOLD の保持中は止める"
+                hold_reason = "第2区分は締めまで2時間以内でない（未指定・読めない・2時間超または期限切れ）ため SURGE_HOLD の保持中は止める"
         if hold_reason is not None:
             ok, reason = False, hold_reason
         else:
@@ -1230,8 +1296,13 @@ def _congestion_entries():
     return entries
 
 
-def resume_check(ignore_hold=False, window_min=30):
+def resume_check(ignore_hold=False, window_min=0):
     """再開条件の判定（標本の扱いは冒頭のコメントが正本）。
+    window_min <= 0 の時は都度評価（既定：最新の判定記録の level <= 1、
+    現在の load5、現在の MemAvailable で判定し、過去の窓の持続は求めない）。
+    window_min > 0 の時は、窓の中の全ての判定記録が level <= 1 で、窓に
+    期待される標本数の半分以上がそろっていること（および現在の load5・
+    MemAvailable）を求める。
     返り値: (合格か, 理由のリスト, 追加情報)。"""
     at = now_local()
     reasons = []
@@ -1245,71 +1316,76 @@ def resume_check(ignore_hold=False, window_min=30):
     elif cur_level > 1:
         reasons.append(f"現在の混雑段階が level {cur_level}（>1）")
     entries = _congestion_entries()
-    # 判定ログ直近標本の鮮度切れは見張り停止の疑いであり、メモリ救済の対象外
-    if entries and (at - entries[-1]["_ts"]).total_seconds() > STATE_STALE_SEC:
-        reasons.append(f"congestion.log の直近の標本が {STATE_STALE_SEC} 秒より古い（見張り停止の疑い）")
-    if entries and (entries[-1]["_ts"] - at).total_seconds() > 60:
-        reasons.append("congestion.log の直近の標本が未来の時刻で記録されている（時計の後退の疑い）")
-    win = [r for r in entries if (at - r["_ts"]).total_seconds() <= window_min * 60]
-    if len(win) < 5:
-        reasons.append(f"直近{window_min}分の congestion 記録が {len(win)} 件しかない（5件以上で持続とみなす）")
+    # 判定ログ直近標本の不在・鮮度切れは見張り停止の疑いであり、メモリ救済の対象外
+    if not entries:
+        reasons.append("congestion.log の記録が無い")
     else:
-        span = (at - win[0]["_ts"]).total_seconds()
-        if span < window_min * 60 * 0.8:
-            reasons.append(f"記録の覆う範囲が {span:.0f} 秒で、{window_min}分の持続を確認できない")
-        for rec in win:
-            lv = rec.get("level")
+        if (at - entries[-1]["_ts"]).total_seconds() > STATE_STALE_SEC:
+            reasons.append(f"congestion.log の直近の標本が {STATE_STALE_SEC} 秒より古い（見張り停止の疑い）")
+        if (entries[-1]["_ts"] - at).total_seconds() > 60:
+            reasons.append("congestion.log の直近の標本が未来の時刻で記録されている（時計の後退の疑い）")
+    win = []
+    point_in_time = window_min <= 0
+    if point_in_time:
+        if entries:
+            latest = entries[-1]
+            lv = latest.get("level")
             if not isinstance(lv, int) or isinstance(lv, bool) or lv not in CAPS:
-                reasons.append(f"{rec['ts']} の記録に有効な level が無い（{lv!r}）")
-                break
-            if lv > 1:
-                reasons.append(f"{rec['ts']} の記録が level {lv}（>1）")
-                break
-    # load5 は直近15分の標本だけを見る（古い高値を引きずらない。0件は不合格）
-    win15 = [r for r in entries if (at - r["_ts"]).total_seconds() <= 900]
-    if not win15:
-        reasons.append("直近15分の load5 標本が無い（見張り停止の疑い）")
-    for rec in win15:
-        l5 = (rec.get("signals") or {}).get("s0_load5")
-        if l5 is None:
-            reasons.append(f"{rec['ts']} の記録に load5 が無い（S0 導入前の記録）")
-            break
-        if l5 >= RESUME_LOAD5_MAX:
-            reasons.append(f"{rec['ts']} の load5 が {l5}（>={RESUME_LOAD5_MAX}、直近15分）")
-            break
+                reasons.append(f"最新の記録（{latest.get('ts')}）に有効な level が無い（{lv!r}）")
+            elif lv > 1:
+                reasons.append(f"最新の記録（{latest.get('ts')}）が level {lv}（>1）")
+    else:
+        win = [r for r in entries if (at - r["_ts"]).total_seconds() <= window_min * 60]
+        expected = max(1, (window_min * 60) // WATCH_INTERVAL_SEC)
+        min_samples = max(1, (expected + 1) // 2)
+        if len(win) < min_samples:
+            reasons.append(
+                f"直近{window_min}分の congestion 記録が {len(win)} 件しかない"
+                f"（期待標本数 {expected} の半分以上＝{min_samples} 件以上で持続とみなす）"
+            )
+        else:
+            span = (at - win[0]["_ts"]).total_seconds()
+            if min_samples >= 2 and span < window_min * 60 * 0.8:
+                reasons.append(f"記録の覆う範囲が {span:.0f} 秒で、{window_min}分の持続を確認できない")
+            for rec in win:
+                lv = rec.get("level")
+                if not isinstance(lv, int) or isinstance(lv, bool) or lv not in CAPS:
+                    reasons.append(f"{rec['ts']} の記録に有効な level が無い（{lv!r}）")
+                    break
+                if lv > 1:
+                    reasons.append(f"{rec['ts']} の記録が level {lv}（>1）")
+                    break
+    # load5 は現在の実測で見る
     cur5 = _current_load5()
     if cur5 is None or cur5 >= RESUME_LOAD5_MAX:
         reasons.append(f"現在の load5 が {cur5}（>={RESUME_LOAD5_MAX} または不明）")
-    # MemAvailable は現在値と直近3標本で見る
+    # MemAvailable は現在の実測で見る
     cur_pct = _current_mem_pct()
     if cur_pct is None or cur_pct < RESUME_MEM_MIN_PCT:
         mem_reasons.append(f"現在の MemAvailable が {cur_pct}%（<{RESUME_MEM_MIN_PCT}%）")
-    last3 = entries[-3:]
-    if len(last3) < 3:
-        mem_reasons.append(f"MemAvailable の標本が {len(last3)} 件しかない（直近3標本で判定）")
-    else:
-        for rec in last3:
-            mp = (rec.get("signals") or {}).get("mem_available_pct")
-            if mp is None or mp < RESUME_MEM_MIN_PCT:
-                mem_reasons.append(f"{rec['ts']} の MemAvailable が {mp}%（<{RESUME_MEM_MIN_PCT}%、直近3標本）")
-                break
-    info = {"entries_in_window": len(win), "window_min": window_min,
+    info = {"entries_in_window": 0 if point_in_time else len(win),
+            "window_min": 0 if point_in_time else window_min,
+            "point_in_time": point_in_time,
             "ignore_hold": ignore_hold}
     if mem_reasons and not reasons:
-        # メモリだけが理由なら、level 0 の持続で救済する。ただし救済は
-        # 停止フラグの自動解除の判定（ignore_hold=True）の時だけ有効と
-        # する。従来形の resumecheck（キューの解禁判定を含む）には
-        # 効かせない（メモリの対処は別途行う前提の判断である）。
+        # メモリだけが理由なら、level 0 が見張りの周期の20回分（周期3分なら60分。
+        # 課された窓が長ければ窓の長さ）続いていれば救済する。ただし救済は
+        # 停止フラグの自動解除の判定（ignore_hold=True）の時だけ有効とする。
+        # キューの解禁判定には効かせない（メモリの対処と対で使う前提の判断）。
         if not ignore_hold:
             info["memory_only_fallback"] = False
             info["memory_fallback_scope"] = ("救済は resumecheck "
                                              "--ignore-hold（自動解除の"
                                              "判定）でのみ有効")
         else:
-            need = max(60, window_min)
+            fallback_min = max(1, round(WATCH_INTERVAL_SEC * MEM_FALLBACK_CYCLES / 60))
+            need = max(fallback_min, 0 if point_in_time else window_min)
             win0 = [r for r in entries if (at - r["_ts"]).total_seconds() <= need * 60]
+            expected0 = max(1, (need * 60) // WATCH_INTERVAL_SEC)
+            min_samples0 = max(1, (expected0 + 1) // 2)
             span0 = (at - win0[0]["_ts"]).total_seconds() if win0 else 0
-            if (cur_level == 0 and len(win0) >= 5 and span0 >= need * 60 * 0.8
+            if (cur_level == 0 and len(win0) >= min_samples0
+                    and (min_samples0 < 2 or span0 >= need * 60 * 0.8)
                     and all(isinstance(r.get("level"), int)
                             and not isinstance(r.get("level"), bool)
                             and r.get("level") == 0 for r in win0)):
@@ -1333,8 +1409,9 @@ def resume_check(ignore_hold=False, window_min=30):
 
 
 def cmd_resumecheck(args):
+    win = 0 if args.window_min is None else max(0, args.window_min)
     ok, reasons, info = resume_check(ignore_hold=args.ignore_hold,
-                                     window_min=args.window_min or 30)
+                                     window_min=win)
     out = {"action": "resumecheck", "resume_ok": ok, "reasons": reasons,
            **info,
            "note": "再開しても level 1 の上限までの範囲で、点検を付けながら再投入する（reference/howto/priority-tiered-resume.md・reference/howto/surge-and-local-stop-flag.md の作法）"}
@@ -1447,9 +1524,11 @@ def cmd_autolift(args):
         st = load_hold_state()
         st["last_auto_lift_at"] = at.isoformat(timespec="seconds")
         st["reinstall_streak"] = streak
-        # 自動解除で SURGE_HOLD を改名した時点で、手動ホールドの初回観測記録も
-        # 空にする（次の不在観測前に同一本文で再設置されても旧記録を引き継がない）。
+        # 自動解除で SURGE_HOLD を改名した時点で、手動ホールドの初回観測記録と
+        # 読めない until の警告済み記録も空にする（次の不在観測前に同一本文で
+        # 再設置されても旧記録を引き継がない）。
         st["manual_first_seen"] = {}
+        st["manual_unparseable_warned"] = []
         save_hold_state(st)
     log_gate(out)
     try:
@@ -1459,7 +1538,8 @@ def cmd_autolift(args):
                 {"ts": at.isoformat(timespec="seconds"),
                  "event": "surge_hold_auto_lifted",
                  "note": (f"SURGE_HOLD を自動解除した（resumecheck --ignore-hold 通過、"
-                          f"窓 {window_min} 分）。改名先: {os.path.basename(dest)}")},
+                          f"{'都度評価' if window_min == 0 else f'窓 {window_min} 分'}）。"
+                          f"改名先: {os.path.basename(dest)}")},
                 ensure_ascii=False) + "\n")
     except OSError:
         pass
