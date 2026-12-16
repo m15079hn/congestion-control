@@ -9,6 +9,7 @@
 - **Linux ホスト**（`/proc/loadavg`、`/proc/meminfo`、`/proc/vmstat` を読む）。macOS・Windows の手元の機械では、参照実装の見張りはそのままでは信号を取れない。信号の取り方（load、空きメモリ、メモリ不足による強制終了の数え方）を、その OS の手段へ置き換える必要がある。置き換えの実装は本パックに含まれていない。
 - **Python 3.11 以上**（`datetime.fromisoformat` が末尾 `Z` の ISO 時刻を読める版）。参照実装は標準ライブラリのみで動き、追加の依存は無い。
 - **GNU `date`**（クイックスタートおよび補助シェルスクリプトで利用）。
+- **シェル・標準ユーティリティ**：`bash`（`start_check.sh` で利用）、POSIX `sh`・`awk`（`surge_hold.sh`・`db_marker.sh` で利用。`flock` があれば `db_marker.sh` が排他に利用し、無くても動作する）、`ps`（`congestion_watch.py` の S4 常駐プロセス RSS 計測で利用）。
 - ホスト上で常時動く軽量な**資源見張り**（load とメモリを見て記録するもの）があることを推奨する（既存の資源見張りや実行ログがまだ無い環境での最小構成は第2節末尾を参照）。インターフェースの要求は第2節にまとめた。
 - 定期実行ジョブの実行ログが、第3節のスキーマでローカルに残ること（未整備の場合の最小構成は第2節末尾を参照）。
 - 参照実装の台本は `python3 <台本>` の形で呼ぶ（実行ビットは付けていない）。
@@ -67,7 +68,7 @@ python3 concurrency_gate.py dequeue --key <待ちのキー>
 python3 concurrency_gate.py queuestatus
 # 現在の段階・上限・使用中スロット・フラグの有無・待ち列
 python3 concurrency_gate.py status
-# 再開条件の判定（0=再開可 / 3=まだ。--ignore-hold は自動解除の判定用）
+# 再開条件の判定（0=再開可 / 3=まだ。既定は都度評価〔--window-min 0〕。--ignore-hold は自動解除の判定用）
 python3 concurrency_gate.py resumecheck [--ignore-hold] [--window-min <分>]
 # 停止フラグの自動解除（見張りの各回から呼ばれる。通過したら改名して記録する）
 python3 concurrency_gate.py autolift
@@ -80,7 +81,10 @@ python3 concurrency_gate.py ungovern --key <キー>
 |---|---|---|
 | 0 | 許可（`release` の場合は「処理した」であり、対象が無かった場合も含む） | 開始してよい。`release` の結果の詳細は出力 JSON の `released`／`count`／`ambiguous` を見る（`ambiguous: true` は、同じキーのスロットが複数あり、どれも解放しなかったことを示す） |
 | 3 | 明示の拒否 | 開始しない。キューに残し、再開条件で再判定する。再試行で押し切らない |
-| その他 | ゲート自体の異常 | 呼び出し側の決めに従う（素通りさせるか拒否とみなすかは導入側が事前に決め、ラッパーに書いておく） |
+| その他（`1` を含む） | ゲート自体の異常（環境変数の解釈の失敗、ロックが取れないなど、例外で落ちた場合を含む） | 拒否と同じく開始しない。素通りさせない。拒否とは別に記録し、原因を調べる |
+
+> **呼び出し側の約束：`0` 以外は全て拒否として扱う**：入場判定（`acquire`・`check`・`tiercheck`）で開始してよいのは終了コード `0` の時だけである。`3` は明示の拒否だが、拒否は `3` に限らない。数値を取る環境変数（`GATE_STATE_STALE_SEC`・`GATE_SLOT_MAX_AGE_SEC`・`GATE_MANUAL_HOLD_MAX_SEC`・`GATE_REINSTALL_WINDOW_SEC`・`GATE_QUEUE_TTL_MIN` など）の値が数として読めない時や、スロットのロックが取れない時は、ゲートの参照実装（`concurrency_gate.py`）は例外で落ち、終了コードは `1` になりうる（`GATE_CAP_L0`・`GATE_REMOTE_CAP`・`GATE_WATCH_INTERVAL_SEC` だけは、警告を出して既定へ倒す）。呼び出し側が「`3` なら拒否、それ以外は許可」と書くと、こうした異常の時に素通りする（fail-open）。判定は「`0` なら開始、それ以外は開始しない」と書く。
+> あわせて、`CONGESTION_TZ` に読めないタイムゾーン名を入れると、参照実装は標準エラーへ警告を出してホストのローカル時刻へ戻る。全スクリプトで同じ正しい値になっているかを、導入時に確かめる。
 
 > **`acquire` の `--pid` について（コマンド置換では `--pid $$` の明示が実質必須）**：`--pid` には実行本体の PID を渡す。`run_id` を受け取るためにコマンド置換（`out=$(python3 concurrency_gate.py acquire ...)`）で呼ぶ形では、**`--pid $$`（実行本体が別プロセスならその PID）の明示が実質必須**である。`--pid` を省略すると既定の親 PID（`os.getppid()`）が記録されるが、次の具体例のように一時サブシェルが親プロセスになると、コマンド置換の終了と同時にその PID が死に、直後の次回 `acquire`／`check` で `prune_slots()` がスロットを即座に `sweep`（掃除）して上限が効かなくなる（`GATE_CAP_L0=1` でも 2 本目が `allow: true` で無言素通りする）。
 > - **踏み抜く具体例 1（`/bin/sh`〔`dash`〕のコマンド置換）**：`bash` の単純な `out=$(python3 ...)` では `exec` 最適化により親シェルの PID が入ることがあるが、`/bin/sh`（`dash`）等のシェル実装や、`set -e` 回避の `out=$(python3 concurrency_gate.py acquire --key K || true)`・パイプ付き `run_id=$(python3 concurrency_gate.py acquire --key K | ...)` では一時サブシェルの PID が記録されて即消滅しうる。
@@ -99,7 +103,7 @@ if [ "$rc" -eq 0 ]; then
 elif [ "$rc" -eq 3 ]; then
   exit 3  # 呼び出し側が見送りを正常終了扱いにするなら exit 0（拒否を偽成功にしないこと）
 else
-  # ゲート自体の異常終了：原則は拒否（fail-closed）で止める。素通りさせる場合は事前決定を明記する
+  # ゲート自体の異常終了（1 を含む）：拒否と同じく開始しない（fail-closed）。素通りさせない
   exit "$rc"
 fi
 ```
@@ -117,7 +121,7 @@ fi
      echo "shadow-warn: gate would refuse key=$KEY" >&2
    else
      echo "shadow-error: gate exited with rc=$rc key=$KEY" >&2
-     # ゲート自体の異常終了を素通りさせるか拒否とみなすかは事前決定に従う（影運用で止めないなら続行）
+     # 影運用では実処理を止めない観測用の例外として続行する（強制適用時は 0 以外を全て開始しない fail-closed とし、exit "$rc" で止める）
    fi
    # 影運用中は rc=3 でも実処理を止めずに続行する
    ```
@@ -131,12 +135,12 @@ fi
 
 ### 障害切り分け：軽い仕事まで軒並み止まる時の 4 手診断
 
-設定を変えた覚えが無いのに、ある日を境に軽い仕事まで軒並み拒否されるようになった時は、次の4手で一次切り分けを行う。見張り側の判定ログの正確なパスは **`$CONGESTION_STATE_DIR/congestion.log`**（JSONL 形式・1実行1行。既定は `congestion_watch.py` と同じフォルダ配下の `congestion-state/congestion.log`）、状態ファイルは `$CONGESTION_STATE_DIR/congestion_state.json`、ゲート判定ログは `$GATE_LOG`（既定 `$CONGESTION_STATE_DIR/concurrency_gate.log`）である。
+設定を変えた覚えが無いのに、ある日を境に軽い仕事まで軒並み拒否されるようになった時は、次の4手で一次切り分けを行う。見張り側の判定ログの正確なパスは **`$CONGESTION_STATE_DIR/congestion.log`**（JSONL 形式・1実行1行。既定は `$XDG_STATE_HOME/congestion-control/congestion.log`、未設定時は `~/.local/state/congestion-control/congestion.log`）、状態ファイルは `$CONGESTION_STATE_DIR/congestion_state.json`、ゲート判定ログは `$GATE_LOG`（既定 `$CONGESTION_STATE_DIR/concurrency_gate.log`）である。
 
 1. **1手目（ゲート状態の俯瞰）**：`python3 reference/concurrency_gate.py status` を実行し、現在の `level`・非核上限・使用中スロット・フラグ（`SURGE_HOLD`／`GLOBAL_STOP`）・待ち列（必要に応じ `queuestatus`）を確認する。
 2. **2手目（拒否理由の直読）**：ゲート判定ログ（`$GATE_LOG`、既定 `$CONGESTION_STATE_DIR/concurrency_gate.log`）の末尾行の `reason` を読む。これで「状態欠損・鮮度切れ（fail-closed）」「level 2/3 張り付き（S4 肥大・`LOAD_HIGH_ACTIVE` 残留等）」「`GLOBAL_STOP` または手動ホールド」「自動 `SURGE_HOLD`（無印・第3区分・`heavy`）」「上限到達（`release` 漏れ・親 PID 誤指定によるスロット滞留）」「上位区分の待ち詰まり」のどれかに当たりが付く。
 3. **3手目（見張りの生存と信号の実態照合）**：`python3 reference/congestion_watch.py --snapshot` の値（`load5`・空きメモリ比率・S0〜S6・段階）を同時刻の OS 実測およびブリーフ（`$BRIEF_DIR/congestion_brief.json`／`.md`）と突き合わせる。あわせて**見張り側の判定ログ（`$CONGESTION_STATE_DIR/congestion.log`）**とブリーフを1周期以上あけて2回読み、行数と `updated_at` が前進しているか（見張りが止まっていないか）、全スクリプトで `CONGESTION_STATE_DIR`・`CONGESTION_TZ`・`GATE_SURGE_HOLD` が一致しているかを確かめる。
-4. **4手目（再開・解除を阻む条件の特定）**：停止フラグが絡む時は `python3 reference/concurrency_gate.py resumecheck --ignore-hold`（およびオプション無し）を実行し、解除・再開を阻んでいる欠落理由の一覧（level 2 の残留、`load5`、空きメモリ比率の下限割れ、停止スイッチ等）を確かめ、原因に応じて復旧・較正・不要待ちの `dequeue` 等へ進む。
+4. **4手目（再開・解除を阻む条件の特定）**：停止フラグが絡む時は `python3 reference/concurrency_gate.py resumecheck --ignore-hold`（およびオプション無し）を実行し、解除・再開を阻んでいる欠落理由の一覧（最新の段階が level 2 以上、`load5`、空きメモリ比率の下限割れ、停止スイッチ等）を確かめ、原因に応じて復旧・較正・不要待ちの `dequeue` 等へ進む。
 
 **閾値・上限の変更箇所**：
 - 見張り側：`reference/congestion_watch.py` の `TH` 辞書（および推奨応答は `RECOMMENDATIONS` 定数）。
@@ -147,7 +151,7 @@ fi
 ## 5. 導入手順（8ステップ）
 
 1. **前提の確認**：資源見張りが第2節「資源見張りへの要求仕様」を満たし、定期実行ジョブの実行ログが第3節のスキーマで残ること（どちらもまだ無い環境では、第2節末尾「既存の資源見張り・実行ログが無い環境での最小構成」で立ち上げる）。
-2. **置き場の決定**：状態フォルダ（状態 `congestion_state.json`・見張り判定ログ `congestion.log`・ゲート判定ログ `concurrency_gate.log`・フラグ・スロット・核リスト）を1か所に決め、見張りとゲートで共有する。このフォルダは本パック専用にすること（他系統のファイルと混ぜると、フラグやスロットの掃除の対象範囲が曖昧になる）。既存の同名ファイル（`SURGE_HOLD`、`CONGESTION_ACTIVE` 等）が無いことも確かめる。環境変数で参照実装へ渡す（第7節）。パスは絶対パスで渡すこと（相対パスは、見張りとゲートの作業ディレクトリの差で別フォルダを指しうる）。
+2. **置き場の決定**：状態フォルダ（状態 `congestion_state.json`・見張り判定ログ `congestion.log`・ゲート判定ログ `concurrency_gate.log`・フラグ・スロット・核リスト）を1か所に決め、見張りとゲートで共有する（既定はリポジトリ外の `$XDG_STATE_HOME/congestion-control`、未設定時は `~/.local/state/congestion-control`。旧版のようにリポジトリ内へ置く場合や、cron 等で環境が異なる場合は `CONGESTION_STATE_DIR` で明示する）。このフォルダは本パック専用にすること（他系統のファイルと混ぜると、フラグやスロットの掃除の対象範囲が曖昧になる）。既存の同名ファイル（`SURGE_HOLD`、`CONGESTION_ACTIVE` 等）が無いことも確かめる。環境変数で参照実装へ渡す（第7節）。パスは絶対パスで渡すこと（相対パスは、見張りとゲートの作業ディレクトリの差で別フォルダを指しうる）。
 3. **信号の接続**：実行ログの中で、復旧用ジョブの ID（S1）と資源見張り自身の ID（S5）を特定し、環境変数で渡す。常駐ブラウザのプロセス名（S4）は `BROWSER_PROC` で渡す（部分一致で数えるため、同名を含む補助プロセスも合算されうる点に注意）。基盤枯渇のマーカー（S6）を使う場合は、ファイル名 `DB_EXHAUSTION_MARKER`（状態フォルダ内）、行形式「ISO時刻 記録元 メモ」で、失敗を実際に観測した側が置く。最小ヘルパーは [`db_marker.sh`](db_marker.sh)。推測で置かないこと、再試行のたびに置くと判定が歪むため観測1回につき1行に限ること。
 4. **見張りの相乗り（または単独定期起動）**：資源見張りの末尾から、失敗しても本体を止めない形（`timeout` 付き・エラー無視）で見張りを呼ぶ（既存の資源見張りが無い場合は第2節末尾の単独定期起動を使う）。見張りの初回実行では集計のオフセットが現在位置に初期化され、過去分は数え直さない（遡及は `--replay` の役目）。判定が安定するまで最長の集計窓（参照実装では約1時間）の温まりが要る。ログの置き場が無い・読めない場合、見張りはエラーを出さず level 0 のブリーフを出し続けるため、手順8の能動的な接続確認を必ず行うこと。
 5. **核と非核の線引き**：止めてはならない仕事の一覧（核）と、一時停止の候補・分散の候補の一覧を、導入側で事前に決めて文書化する。核は状態フォルダの `core_keys.txt` へも転記する（雛形：[`core_keys.example.txt`](core_keys.example.txt)）。推奨応答への反映は、見張りの `RECOMMENDATIONS` 定数を自環境の候補に書き換える形で行う。あわせて、一時停止候補の一覧ファイルはブリーフと同じフォルダに置き、ブリーフと対で読む運用にする（混雑の最中に別文書を探す往復を避けるため）。
@@ -164,7 +168,7 @@ fi
 
 ## 6. クイックスタート（動作確認、5分程度）
 
-Linux 専用（見張りが `/proc` を読む）で、Python 3.11 以上と GNU の `date` が要る。本スキル（`congestion-control`）のフォルダ直下で実行する。書き込みは全て使い捨てのフォルダに行い、実運用の状態には触れない。
+Linux 専用（見張りが `/proc` を読む）で、Python 3.11 以上と GNU の `date` が要る。本スキル（`congestion-control`）のフォルダ直下で実行する。ここでは `CONGESTION_STATE_DIR` を使い捨てのフォルダへ向けており、既定の状態フォルダ（`$XDG_STATE_HOME/congestion-control`、未設定時は `~/.local/state/congestion-control`）や実運用の状態・リポジトリ内には一切書き込まない。
 
 ```sh
 export CONGESTION_STATE_DIR="$(mktemp -d)/state" HOOK_LOG_DIR="$(mktemp -d)"
@@ -181,11 +185,11 @@ bash reference/start_check.sh --key smoke; echo "exit=$?"
 
 ---
 
-## 7. 環境変数一覧（全39変数）
+## 7. 環境変数一覧（全40変数）
 
 | 名前 | 対象 | 既定値 | 意味 |
 |---|---|---|---|
-| `CONGESTION_STATE_DIR` | 見張り・ゲート・開始時チェック・surge_hold.sh・db_marker.sh | 台本のあるフォルダの `congestion-state` | 状態フォルダ（絶対パス推奨） |
+| `CONGESTION_STATE_DIR` | 見張り・ゲート・開始時チェック・surge_hold.sh・db_marker.sh | `$XDG_STATE_HOME/congestion-control`（未設定・相対パス時は `~/.local/state/congestion-control`） | 状態フォルダ（リポジトリ外が既定。cron 等で環境が異なる場合は絶対パスで明示推奨） |
 | `HOOK_LOG_DIR` | 見張り | 台本のあるフォルダの `hook-logs` | 実行ログ（JSONL）の置き場 |
 | `BRIEF_DIR` | 見張り・開始時チェック | 状態フォルダ | ブリーフの出力先 |
 | `RECOVERY_HOOK_ID` | 見張り | `recovery-hook` | S1 で数える復旧用ジョブの ID |
@@ -210,7 +214,8 @@ bash reference/start_check.sh --key smoke; echo "exit=$?"
 | `GATE_QUEUE_TTL_MIN` | ゲート | `30` | 待ち列の既定の失効（分。締めがある待ちは締め優先） |
 | `GATE_GOVERNANCE_TTL_MIN` | ゲート | `120` | 統治系の登録の既定の失効（分） |
 | `GATE_MANUAL_HOLD_MAX_SEC` | ゲート・開始時チェック（start_check.sh） | `7200`（2時間） | 手動ホールドの最長（秒。until が先なら until まで） |
-| `GATE_REINSTALL_WINDOW_SEC` | ゲート | `3600`（60分） | 再設置とみなす間隔（秒。この間隔以内の再設置は自動解除の窓が伸びる） |
+| `GATE_WATCH_INTERVAL_SEC` | ゲート | `180`（3分） | 見張りの実行周期（秒）。再設置とみなす間隔（既定20倍）・再設置時の持続窓（初回10倍、連続するたびに倍、上限40倍）・メモリ単独救済（20回分）の周期換算に使う |
+| `GATE_REINSTALL_WINDOW_SEC` | ゲート | 見張りの周期の20倍（周期3分なら `3600`＝60分） | 再設置とみなす間隔（秒）。この間隔以内の再設置に限り、次の自動解除に持続の窓を課す（既定は都度評価） |
 | `GATE_RESUME_LOAD5_MAX` | ゲート | コア数×2 | 再開判定で見る load5 の上限 |
 | `GATE_RESUME_MEM_MIN_PCT` | ゲート | `15` | 再開判定で見る MemAvailable の下限（%） |
 | `CONGESTION_GATE_SCRIPT` | 見張り | 見張りと同じフォルダの `concurrency_gate.py` | 自動解除で呼ぶゲート台本の経路 |
@@ -220,7 +225,7 @@ bash reference/start_check.sh --key smoke; echo "exit=$?"
 | `START_CHECK_HEAVY_LOAD1_MAX` | 開始時チェック | コア数×2 | `--heavy` の時の load1 の上限 |
 | `START_CHECK_STALE_SEC` | 開始時チェック | `GATE_STATE_STALE_SEC`、無ければ `600` | ブリーフの鮮度の上限（秒） |
 | `START_CHECK_GATE` | 開始時チェック | ― | `concurrency_gate.py` のパス。指定した時だけ `check` を併用する |
-| `START_CHECK_GATE_ERROR` | 開始時チェック | `skip` | ゲート異常の時の扱い。`skip`＝見送り、`allow`＝素通り（導入側が事前に決めた時だけ） |
+| `START_CHECK_GATE_ERROR` | 開始時チェック | `skip` | ゲート異常の時の扱い。`skip`＝見送り（既定・強制適用時の原則である「`0` 以外は開始しない」に一致）、`allow`＝素通り（実装上の互換選択肢だが、強制適用時の fail-closed 原則に反するため通常は使わない） |
 | `START_CHECK_TIER` | 開始時チェック | ― | 優先順位の区分（1／2／3）。停止フラグの通し分けと、ゲートの check へ渡す --tier に使う |
 | `START_CHECK_DEADLINE` | 開始時チェック | ― | 第2区分の締め（ISO 時刻）。締めまで2時間以内かの判定と、ゲートの check へ渡す --deadline に使う。時差を付けない時は CONGESTION_TZ の時刻として読む |
 | `START_CHECK_PYTHON` | 開始時チェック | `python3` | Python の実行ファイル |
