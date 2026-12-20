@@ -458,26 +458,26 @@ def congestion_level():
         with open(CONGESTION_STATE, encoding="utf-8") as f:
             st = json.load(f)
     except Exception:
-        return None, "状態ファイルが読めない"
+        return None, "state file unreadable / 状態ファイルが読めない"
     if not isinstance(st, dict):
-        return None, "状態ファイルの形式が違う"
+        return None, "invalid state file format / 状態ファイルの形式が違う"
     level = st.get("level")
     if not isinstance(level, int) or isinstance(level, bool) or level not in CAPS:
-        return None, "状態ファイルに level が無い・読めない"
+        return None, "missing or invalid level in state file / 状態ファイルに level が無い・読めない"
     upd = st.get("updated_at")
     if not upd:
-        return None, "状態ファイルに updated_at が無い（鮮度を確かめられない）"
+        return None, "missing updated_at in state file; freshness unknown / 状態ファイルに updated_at が無い（鮮度を確かめられない）"
     try:
         age = (now_local() - _parse_ts(upd)).total_seconds()
     except Exception:
-        return None, "状態ファイルの updated_at が読めない（鮮度を確かめられない）"
+        return None, "unparseable updated_at in state file; freshness unknown / 状態ファイルの updated_at が読めない（鮮度を確かめられない）"
     if age < -60:
-        return None, f"状態の updated_at が未来（{int(-age)} 秒先。時計の後退の疑い）のため段階不明として扱う"
+        return None, f"state updated_at is {int(-age)}s in the future (possible clock skew); treated as unknown level / 状態の updated_at が未来（{int(-age)} 秒先。時計の後退の疑い）のため段階不明として扱う"
     if age > STATE_STALE_SEC:
-        return None, f"状態が鮮度切れ（更新から {int(age)} 秒、見張り停止の疑い）"
+        return None, f"stale state ({int(age)}s old; watcher may be stopped) / 状態が鮮度切れ（更新から {int(age)} 秒、見張り停止の疑い）"
     missing = st.get("host_sensors_missing")
     if missing:
-        return None, f"見張りが必須のホスト計測を読めていない（{missing}）"
+        return None, f"watcher missing required host sensors ({missing}) / 見張りが必須のホスト計測を読めていない（{missing}）"
     return level, "ok"
 
 
@@ -555,7 +555,7 @@ def prune_slots():
         try:
             os.remove(path)
             log_gate({"action": "sweep", "key": slot.get("key"),
-                      "reason": "pid が死んでいるか最大滞留時間を超過"})
+                      "reason": "dead PID or exceeded max slot age / pid が死んでいるか最大滞留時間を超過"})
         except OSError:
             pass
     return live
@@ -632,7 +632,7 @@ def prune_queue():
                         # 依頼したプロセスが死んだ待ちは、TTL を待たずに失効
                         os.remove(path)
                         log_gate({"action": "sweep_queue", "key": ent.get("key"),
-                                  "reason": "待ちの PID が死んでいる"})
+                                  "reason": "waiter PID is dead / 待ちの PID が死んでいる"})
                         continue
                 exp = _parse_ts(ent["expires_at"])
                 if exp > now_local() and int(ent.get("tier") or 0) in (1, 2, 3):
@@ -696,7 +696,7 @@ def enqueue_wait(qkey, tier, deadline=None, ttl_min=None, pid=None, load_class=N
             if (isinstance(cur.get("tier"), int) and cur["tier"] < tier
                     and _parse_ts(cur["expires_at"]) > at):
                 log_gate({"action": "enqueue", "key": qkey, "tier": tier,
-                          "reason": f"同じ待ちのキーに第{cur['tier']}区分の待ちがあるため上書きしない"})
+                          "reason": f"existing higher-priority tier {cur['tier']} wait for same qkey; kept / 同じ待ちのキーに第{cur['tier']}区分の待ちがあるため上書きしない"})
                 return dict(cur, kept_existing=True)
         except Exception:
             pass
@@ -708,7 +708,7 @@ def enqueue_wait(qkey, tier, deadline=None, ttl_min=None, pid=None, load_class=N
                 ttl = ttl_min if ttl_min is not None else QUEUE_DEFAULT_TTL_MIN
                 exp = at + timedelta(minutes=ttl)
                 log_gate({"action": "enqueue", "key": qkey,
-                          "reason": "締めの時刻が読めないため TTL で登録した"})
+                          "reason": "unparseable deadline; enqueued with TTL / 締めの時刻が読めないため TTL で登録した"})
         else:
             ttl = ttl_min if ttl_min is not None else QUEUE_DEFAULT_TTL_MIN
             exp = at + timedelta(minutes=ttl)
@@ -1023,6 +1023,7 @@ def evaluate_gate(core=False, key="", tier=None, qkey=None, load_class=None,
     """(許可か, 理由, 段階, 上限, 非核の使用中数, 追加情報) を返す。
     判定順序はファイル冒頭のコメントが正本。"""
     level, level_note = congestion_level()
+    level_note_en, _, level_note_ja = level_note.partition(" / ")
     slots = prune_slots()
     used = sum(1 for s in slots if not s.get("core") and not s.get("governance")
                and s.get("load_class") != "remote")
@@ -1031,7 +1032,7 @@ def evaluate_gate(core=False, key="", tier=None, qkey=None, load_class=None,
                       and s.get("load_class") == "remote")
     extra = {"load_class": load_class, "governance": False}
     if core and is_core_key(key):
-        return True, "核リストに載っている核の仕事（常に通す）", level, None, used, extra
+        return True, "core job listed in the core list (always allowed) / 核リストに載っている核の仕事（常に通す）", level, None, used, extra
     # リストに無い --core は自己申告として扱わず、以下は非核として進む
     hold_exists, hold_text, hold_at = read_hold()
     hold_installed = hold_installed_at(hold_text, hold_at) if hold_exists else None
@@ -1042,20 +1043,20 @@ def evaluate_gate(core=False, key="", tier=None, qkey=None, load_class=None,
         if not governance_registered(key):
             extra["unregistered_governance_claim"] = True
             return (False,
-                    "未登録の統治系の申告（登録が無い）ため拒否",
+                    "unregistered governance claim denied / 未登録の統治系の申告（登録が無い）ため拒否",
                     level, 0, used, extra)
         extra["governance"] = True
         if _stop_switch_on():
-            return False, "停止スイッチ（GLOBAL_STOP）がある", level, 0, used, extra
+            return False, "global stop switch active / 停止スイッチ（GLOBAL_STOP）がある", level, 0, used, extra
         if manual_active:
-            return False, "手動ホールドが有効なため統治系も止める", level, 0, used, extra
+            return False, "manual hold active; governance work blocked / 手動ホールドが有効なため統治系も止める", level, 0, used, extra
         if level is None:
-            return False, f"混雑の段階が不明（{level_note}）。安全側に倒して拒否", level, 0, used, extra
+            return False, f"congestion level unknown; fail-closed deny: {level_note_en} / 混雑の段階が不明・安全側に倒して拒否: {level_note_ja}", level, 0, used, extra
         if level >= 3:
-            return False, "統治系でも level 3 では止める", level, 0, used, extra
-        return True, "統治系（登録済み）は停止スイッチ・手動ホールド・level 3・段階不明の時を除いて通す", level, None, used, extra
+            return False, "level 3 active; governance work blocked / 統治系でも level 3 では止める", level, 0, used, extra
+        return True, "registered governance work allowed (except under the global stop switch, a manual hold, level 3, or an unknown level) / 統治系（登録済み）は停止スイッチ・手動ホールド・level 3・段階不明の時を除いて通す", level, None, used, extra
     if _stop_switch_on():
-        return False, "停止スイッチ（GLOBAL_STOP）がある", level, 0, used, extra
+        return False, "global stop switch active / 停止スイッチ（GLOBAL_STOP）がある", level, 0, used, extra
     if load_class == "remote":
         # remote は箱の中の段階では止めない。段階が不明（見張りの停止・
         # 状態の鮮度切れ）の時も、箱の中の事情では止めない。止めるのは
@@ -1064,7 +1065,7 @@ def evaluate_gate(core=False, key="", tier=None, qkey=None, load_class=None,
         # 上限がある時は、remote 同士で上位区分の待ちを効かせる。
         if manual_active:
             return (False,
-                    f"SURGE_HOLD が手動ホールドとして置かれている（manual until {manual_until.isoformat(timespec='seconds')}）",
+                    f"manual SURGE_HOLD active until {manual_until.isoformat(timespec='seconds')} / SURGE_HOLD が手動ホールドとして置かれている（manual until {manual_until.isoformat(timespec='seconds')}）",
                     level, 0, used, extra)
         if REMOTE_CAP is not None:
             eff_tier = tier if tier is not None else 3
@@ -1072,31 +1073,31 @@ def evaluate_gate(core=False, key="", tier=None, qkey=None, load_class=None,
             if n:
                 self_label = f"第{tier}区分" if tier is not None else "区分の印が無い仕事（第3区分相当）"
                 return (False,
-                        f"上位区分（第{top}区分）の remote の待ちが {n} 件あるため、{self_label}は開始しない",
+                        f"{n} higher-tier (tier {top}) remote wait(s) queued; blocked / 上位区分（第{top}区分）の remote の待ちが {n} 件あるため、{self_label}は開始しない",
                         level, REMOTE_CAP, used, extra)
         if REMOTE_CAP is not None and used_remote >= REMOTE_CAP:
             return (False,
-                    f"remote 区分の上限 {REMOTE_CAP}（提供元の同時実行の上限）に達している（使用中 {used_remote}）",
+                    f"remote cap {REMOTE_CAP} reached (used {used_remote}) / remote 区分の上限 {REMOTE_CAP}（提供元の同時実行の上限）に達している（使用中 {used_remote}）",
                     level, REMOTE_CAP, used, extra)
         return (True,
-                f"remote 区分は箱の中の段階では止めない（提供元の上限 {REMOTE_CAP if REMOTE_CAP is not None else 'なし'}、使用中 {used_remote}）",
+                f"remote class not gated by local level (cap {REMOTE_CAP if REMOTE_CAP is not None else 'none'}, used {used_remote}) / remote 区分は箱の中の段階では止めない（提供元の上限 {REMOTE_CAP if REMOTE_CAP is not None else 'なし'}、使用中 {used_remote}）",
                 level, REMOTE_CAP, used, extra)
     if level is None:
-        return False, f"混雑の段階が不明（{level_note}）。安全側に倒して拒否", level, 0, used, extra
+        return False, f"congestion level unknown; fail-closed deny: {level_note_en} / 混雑の段階が不明・安全側に倒して拒否: {level_note_ja}", level, 0, used, extra
     if hold_exists:
         if manual_active:
             return (False,
-                    f"SURGE_HOLD が手動ホールドとして置かれている（manual until {manual_until.isoformat(timespec='seconds')}）",
+                    f"manual SURGE_HOLD active until {manual_until.isoformat(timespec='seconds')} / SURGE_HOLD が手動ホールドとして置かれている（manual until {manual_until.isoformat(timespec='seconds')}）",
                     level, 0, used, extra)
         # 自動解除の対象のホールド：保持中でも区分によって通す
         # （remote は上の早期分岐で判定済み）
         if load_class == "heavy":
-            return False, "heavy 区分は SURGE_HOLD の保持中は通さない", level, 0, used, extra
+            return False, "heavy class blocked while SURGE_HOLD is active / heavy 区分は SURGE_HOLD の保持中は通さない", level, 0, used, extra
         if tier == 2:
             if not _deadline_within(deadline, TIER2_DEADLINE_SEC):
-                return False, "第2区分は締めまで2時間以内でない（未指定・読めない・2時間超または期限切れ）ため SURGE_HOLD の保持中は止める", level, 0, used, extra
+                return False, "tier 2 blocked under SURGE_HOLD: deadline not within 2h / 第2区分は締めまで2時間以内でない（未指定・読めない・2時間超または期限切れ）ため SURGE_HOLD の保持中は止める", level, 0, used, extra
         elif tier != 1:
-            return False, "SURGE_HOLD が置かれている（自動解除の対象。第3区分と無印は保持中は止める）", level, 0, used, extra
+            return False, "auto-lift SURGE_HOLD active; tier 3 and untiered blocked / SURGE_HOLD が置かれている（自動解除の対象。第3区分と無印は保持中は止める）", level, 0, used, extra
         # 第1区分と、締めまで2時間以内の第2区分は、ホールドの分岐では
         # 許可で返さず、このまま通常の判定（段階の上限・上位区分の
         # 待ち）へ進める。ホールドがある時だけ上限が外れる逆転
@@ -1108,10 +1109,10 @@ def evaluate_gate(core=False, key="", tier=None, qkey=None, load_class=None,
     n, top = higher_wait(eff_tier, exclude_qkey=qkey)
     if n:
         self_label = f"第{tier}区分" if tier is not None else "区分の印が無い仕事（第3区分相当）"
-        return False, f"上位区分（第{top}区分）の待ちが {n} 件あるため、{self_label}は開始しない", level, cap, used, extra
+        return False, f"{n} higher-tier (tier {top}) wait(s) queued; blocked / 上位区分（第{top}区分）の待ちが {n} 件あるため、{self_label}は開始しない", level, cap, used, extra
     if used >= cap:
-        return False, f"混雑 level {level} の非核上限 {cap} に達している（使用中 {used}）", level, cap, used, extra
-    return True, f"level {level} の上限 {cap} の内側（使用中 {used}）", level, cap, used, extra
+        return False, f"non-core cap {cap} reached at level {level} (used {used}) / 混雑 level {level} の非核上限 {cap} に達している（使用中 {used}）", level, cap, used, extra
+    return True, f"within cap {cap} at level {level} (used {used}) / level {level} の上限 {cap} の内側（使用中 {used}）", level, cap, used, extra
 
 
 def _gate_kwargs(args):
@@ -1240,12 +1241,13 @@ def cmd_tiercheck(args):
     止める（fail-closed と全拒否の段階を、開始時チェック単独でも
     すり抜けさせないため）。"""
     level, level_note = congestion_level()
+    level_note_en, _, level_note_ja = level_note.partition(" / ")
     if level is None:
-        ok, reason = False, f"混雑の段階が不明（{level_note}）。安全側に倒して拒否"
+        ok, reason = False, f"congestion level unknown; fail-closed deny: {level_note_en} / 混雑の段階が不明・安全側に倒して拒否: {level_note_ja}"
     elif level >= 3:
-        ok, reason = False, "level 3 のため全区分を止める"
+        ok, reason = False, "level 3 active; all tiers blocked / level 3 のため全区分を止める"
     elif _stop_switch_on():
-        ok, reason = False, "停止スイッチ（GLOBAL_STOP）がある"
+        ok, reason = False, "global stop switch active / 停止スイッチ（GLOBAL_STOP）がある"
     else:
         hold_reason = None
         hold_exists, hold_text, hold_at = read_hold()
@@ -1253,20 +1255,21 @@ def cmd_tiercheck(args):
             installed = hold_installed_at(hold_text, hold_at)
             manual_until = manual_hold_until(hold_text, installed)
             if manual_until is not None and manual_until > now_local():
-                hold_reason = (f"SURGE_HOLD が手動ホールドとして置かれている"
+                hold_reason = (f"manual SURGE_HOLD active until {manual_until.isoformat(timespec='seconds')} / "
+                               f"SURGE_HOLD が手動ホールドとして置かれている"
                                f"（manual until {manual_until.isoformat(timespec='seconds')}）")
             elif args.tier == 3:
-                hold_reason = "SURGE_HOLD（自動解除の対象）の保持中は第3区分を止める"
+                hold_reason = "auto-lift SURGE_HOLD active; tier 3 blocked / SURGE_HOLD（自動解除の対象）の保持中は第3区分を止める"
             elif args.tier == 2 and not _deadline_within(args.deadline, TIER2_DEADLINE_SEC):
-                hold_reason = "第2区分は締めまで2時間以内でない（未指定・読めない・2時間超または期限切れ）ため SURGE_HOLD の保持中は止める"
+                hold_reason = "tier 2 blocked under SURGE_HOLD: deadline not within 2h / 第2区分は締めまで2時間以内でない（未指定・読めない・2時間超または期限切れ）ため SURGE_HOLD の保持中は止める"
         if hold_reason is not None:
             ok, reason = False, hold_reason
         else:
             n, top = higher_wait(args.tier, exclude_qkey=args.qkey)
             if n:
-                ok, reason = False, f"上位区分（第{top}区分）の待ちが {n} 件あるため、第{args.tier}区分は開始しない"
+                ok, reason = False, f"{n} higher-tier (tier {top}) wait(s) queued; tier {args.tier} blocked / 上位区分（第{top}区分）の待ちが {n} 件あるため、第{args.tier}区分は開始しない"
             else:
-                ok, reason = True, f"第{args.tier}区分より上位の待ちはない"
+                ok, reason = True, f"no higher-tier waits above tier {args.tier} / 第{args.tier}区分より上位の待ちはない"
     out = {"action": "tiercheck", "tier": args.tier, "qkey": args.qkey,
            "allow": ok, "reason": reason}
     log_gate(out)
@@ -1384,19 +1387,20 @@ def resume_check(ignore_hold=False, window_min=0):
     # 見張りが congestion.log 追記前に autolift を呼んだ回（level 2/3 昇格直後）や、
     # 見張り停止・状態欠損時に fail-open させないため。
     cur_level, cur_level_note = congestion_level()
+    cur_note_en, _, cur_note_ja = cur_level_note.partition(" / ")
     if cur_level is None:
-        reasons.append(f"現在の混雑段階が不明（{cur_level_note}）")
+        reasons.append(f"current congestion level unknown: {cur_note_en} / 現在の混雑段階が不明: {cur_note_ja}")
     elif cur_level > 1:
-        reasons.append(f"現在の混雑段階が level {cur_level}（>1）")
+        reasons.append(f"current congestion level is {cur_level} (>1) / 現在の混雑段階が level {cur_level}（>1）")
     entries = _congestion_entries()
     # 判定ログ直近標本の不在・鮮度切れは見張り停止の疑いであり、メモリ救済の対象外
     if not entries:
-        reasons.append("congestion.log の記録が無い")
+        reasons.append("no entries in congestion.log / congestion.log の記録が無い")
     else:
         if (at - entries[-1]["_ts"]).total_seconds() > STATE_STALE_SEC:
-            reasons.append(f"congestion.log の直近の標本が {STATE_STALE_SEC} 秒より古い（見張り停止の疑い）")
+            reasons.append(f"latest congestion.log sample older than {STATE_STALE_SEC}s (watcher may be stopped) / congestion.log の直近の標本が {STATE_STALE_SEC} 秒より古い（見張り停止の疑い）")
         if (entries[-1]["_ts"] - at).total_seconds() > 60:
-            reasons.append("congestion.log の直近の標本が未来の時刻で記録されている（時計の後退の疑い）")
+            reasons.append("latest congestion.log sample is in the future (possible clock skew) / congestion.log の直近の標本が未来の時刻で記録されている（時計の後退の疑い）")
     win = []
     point_in_time = window_min <= 0
     if point_in_time:
@@ -1404,42 +1408,43 @@ def resume_check(ignore_hold=False, window_min=0):
             latest = entries[-1]
             lv = latest.get("level")
             if not isinstance(lv, int) or isinstance(lv, bool) or lv not in CAPS:
-                reasons.append(f"最新の記録（{latest.get('ts')}）に有効な level が無い（{lv!r}）")
+                reasons.append(f"latest log entry ({latest.get('ts')}) has invalid level ({lv!r}) / 最新の記録（{latest.get('ts')}）に有効な level が無い（{lv!r}）")
             elif lv > 1:
-                reasons.append(f"最新の記録（{latest.get('ts')}）が level {lv}（>1）")
+                reasons.append(f"latest log entry ({latest.get('ts')}) is level {lv} (>1) / 最新の記録（{latest.get('ts')}）が level {lv}（>1）")
     else:
         win = [r for r in entries if (at - r["_ts"]).total_seconds() <= window_min * 60]
         expected = max(1, (window_min * 60) // WATCH_INTERVAL_SEC)
         min_samples = max(1, (expected + 1) // 2)
         if len(win) < min_samples:
             reasons.append(
+                f"only {len(win)} sample(s) in last {window_min}m (need >= {min_samples} of expected {expected}) / "
                 f"直近{window_min}分の congestion 記録が {len(win)} 件しかない"
                 f"（期待標本数 {expected} の半分以上＝{min_samples} 件以上で持続とみなす）"
             )
         else:
             span = (at - win[0]["_ts"]).total_seconds()
             if min_samples >= 2 and span < window_min * 60 * 0.8:
-                reasons.append(f"記録の覆う範囲が {span:.0f} 秒で、{window_min}分の持続を確認できない")
+                reasons.append(f"log span {span:.0f}s too short to confirm {window_min}m stability / 記録の覆う範囲が {span:.0f} 秒で、{window_min}分の持続を確認できない")
             for rec in win:
                 lv = rec.get("level")
                 if not isinstance(lv, int) or isinstance(lv, bool) or lv not in CAPS:
-                    reasons.append(f"{rec['ts']} の記録に有効な level が無い（{lv!r}）")
+                    reasons.append(f"log entry at {rec['ts']} has invalid level ({lv!r}) / {rec['ts']} の記録に有効な level が無い（{lv!r}）")
                     break
                 if lv > 1:
-                    reasons.append(f"{rec['ts']} の記録が level {lv}（>1）")
+                    reasons.append(f"log entry at {rec['ts']} is level {lv} (>1) / {rec['ts']} の記録が level {lv}（>1）")
                     break
     # load5 は現在の実測で見る
     cur5 = _current_load5()
     if cur5 is None or cur5 >= RESUME_LOAD5_MAX:
-        reasons.append(f"現在の load5 が {cur5}（>={RESUME_LOAD5_MAX} または不明）")
+        reasons.append(f"current load5 is {cur5} (>={RESUME_LOAD5_MAX} or unknown) / 現在の load5 が {cur5}（>={RESUME_LOAD5_MAX} または不明）")
     # MemAvailable は現在の実測で見る。読めない計測は「低い」の実測ではない
     # ので、メモリだけの救済の対象にせず、免除できない理由にする（計測が
     # 読めない回は閉じる側。見張りの host_sensors_missing と同じ扱い）。
     cur_pct = _current_mem_pct()
     if cur_pct is None:
-        reasons.append(f"現在の MemAvailable が読めない（下限 {RESUME_MEM_MIN_PCT}% 以上かを確かめられない）")
+        reasons.append(f"current MemAvailable unreadable (cannot confirm >= {RESUME_MEM_MIN_PCT}%) / 現在の MemAvailable が読めない（下限 {RESUME_MEM_MIN_PCT}% 以上かを確かめられない）")
     elif cur_pct < RESUME_MEM_MIN_PCT:
-        mem_reasons.append(f"現在の MemAvailable が {cur_pct}%（<{RESUME_MEM_MIN_PCT}%）")
+        mem_reasons.append(f"current MemAvailable is {cur_pct}% (<{RESUME_MEM_MIN_PCT}%) / 現在の MemAvailable が {cur_pct}%（<{RESUME_MEM_MIN_PCT}%）")
     info = {"entries_in_window": 0 if point_in_time else len(win),
             "window_min": 0 if point_in_time else window_min,
             "point_in_time": point_in_time,
@@ -1479,9 +1484,9 @@ def resume_check(ignore_hold=False, window_min=0):
     info["manual_until"] = (manual_until.isoformat(timespec="seconds")
                             if manual_until else None)
     if hold_exists and not ignore_hold:
-        reasons.append("SURGE_HOLD が置かれている（解除が先）")
+        reasons.append("SURGE_HOLD active (lift required first) / SURGE_HOLD が置かれている（解除が先）")
     if _stop_switch_on():
-        reasons.append("停止スイッチ（GLOBAL_STOP）がある（再開してもゲートは拒否する）")
+        reasons.append("global stop switch active (the gate still denies after a resume) / 停止スイッチ（GLOBAL_STOP）がある（再開してもゲートは拒否する）")
     return not reasons, reasons, info
 
 
@@ -1543,13 +1548,14 @@ def cmd_autolift(args):
     hold_exists, hold_text, hold_at = read_hold()
     out = {"action": "autolift", "lifted": False}
     if not hold_exists:
-        out["reason"] = "SURGE_HOLD は無い"
+        out["reason"] = "no SURGE_HOLD present / SURGE_HOLD は無い"
         print(json.dumps(out, ensure_ascii=False))
         return 0
     manual_until = manual_hold_until(
         hold_text, hold_installed_at(hold_text, hold_at))
     if manual_until is not None and manual_until > at:
-        out["reason"] = (f"手動ホールド（manual until "
+        out["reason"] = (f"manual hold until {manual_until.isoformat(timespec='seconds')}; not lifted / "
+                         f"手動ホールド（manual until "
                          f"{manual_until.isoformat(timespec='seconds')}）のため解除しない")
         out["manual_until"] = manual_until.isoformat(timespec="seconds")
         log_gate(out)
@@ -1564,7 +1570,7 @@ def cmd_autolift(args):
     out.update({k: v for k, v in info.items()
                 if k not in ("ignore_hold", "manual_hold", "manual_until")})
     if not ok:
-        out["reason"] = "再開条件を満たさないため解除しない"
+        out["reason"] = "resume conditions not met; not lifted / 再開条件を満たさないため解除しない"
         log_gate(out)
         print(json.dumps(out, ensure_ascii=False))
         return 0
@@ -1592,12 +1598,12 @@ def cmd_autolift(args):
             except OSError as e:
                 rename_err = e
     if replaced:
-        out["reason"] = "判定中にホールドが置き換わった（または読み直せない）ため解除しない"
+        out["reason"] = "hold replaced or unreadable during check; not lifted / 判定中にホールドが置き換わった（または読み直せない）ため解除しない"
         log_gate(out)
         print(json.dumps(out, ensure_ascii=False))
         return 0
     if rename_err is not None:
-        out["reason"] = f"改名に失敗した: {rename_err}"
+        out["reason"] = f"rename failed: {rename_err} / 改名に失敗した: {rename_err}"
         log_gate(out)
         print(json.dumps(out, ensure_ascii=False))
         return 0
@@ -1614,7 +1620,7 @@ def cmd_autolift(args):
             os.remove(dest)
         except OSError:
             pass
-        out["reason"] = "判定中にホールドが置き換わったため解除しない"
+        out["reason"] = "hold replaced during check; not lifted / 判定中にホールドが置き換わったため解除しない"
         log_gate(out)
         print(json.dumps(out, ensure_ascii=False))
         return 0
