@@ -282,31 +282,38 @@ def _finite_num(v):
         return False
 
 
+class StateError(RuntimeError):
+    """既存の状態ファイルが読めない・壊れていることを示す例外。"""
+
+
 def load_state():
     try:
         with open(STATE_FILE, encoding="utf-8") as f:
             st = json.load(f)
-        if isinstance(st, dict) and "buckets" in st and "offsets" in st:
-            return st
-    except Exception:
-        pass
-    return {"offsets": {}, "buckets": {}, "level": 0, "level_since": None,
-            "clean_streak": 0, "strong_streak_clean": 0, "prev_oom": None,
-            "runs_at_level": 0, "initialized": False,
-            "initialized_at": None, "updated_at": None}
+    except FileNotFoundError:
+        return {"offsets": {}, "buckets": {}, "level": 0, "level_since": None,
+                "clean_streak": 0, "strong_streak_clean": 0, "prev_oom": None,
+                "runs_at_level": 0, "initialized": False,
+                "initialized_at": None, "updated_at": None}
+    except Exception as e:
+        raise StateError(f"既存の状態ファイルを読めない: {STATE_FILE}: {e}") from e
+    if not isinstance(st, dict) or "buckets" not in st or "offsets" not in st:
+        raise StateError(f"既存の状態ファイルの形式が不正: {STATE_FILE}")
+    return st
+
+
+class WatchLockError(OSError):
+    """見張り実行ロックの取得に失敗したことを示す例外。"""
 
 
 @contextlib.contextmanager
 def _watch_lock():
     """見張り実行（状態・ブリーフ・判定ログの読み書き）を直列化する flock。
-    ロックが取れない環境ではロック無しで続ける。"""
+    ロックが取れない時は続行せず WatchLockError を上げ、前回の状態を
+    そのまま残す（鮮度切れで fail-closed に倒す）。"""
     fd = None
     try:
         os.makedirs(STATE_DIR, exist_ok=True)
-        # 所有者だけが読み書きできる形で開き、既存のものも締める（他の
-        # 利用者がロックを握り続けて見張り全体を止める経路を塞ぐ）。締め
-        # られず他者の権限が残る時は OSError とし、下の except で従来どおり
-        # ロック無しで続ける。
         fd = os.open(os.path.join(STATE_DIR, ".watch.lock"), os.O_CREAT | os.O_RDWR, 0o600)
         try:
             os.fchmod(fd, 0o600)
@@ -314,19 +321,18 @@ def _watch_lock():
             if os.fstat(fd).st_mode & 0o077:
                 raise
         fcntl.flock(fd, fcntl.LOCK_EX)
-    except OSError:
+    except OSError as e:
         if fd is not None:
             os.close(fd)
-        fd = None
+        raise WatchLockError(f"見張りロックを取得できない: {e}") from e
     try:
         yield
     finally:
-        if fd is not None:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_UN)
-            except OSError:
-                pass
-            os.close(fd)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        os.close(fd)
 
 
 def _atomic_write(path, text):
@@ -393,12 +399,33 @@ def ingest(st):
     """フックログの増分をバケットへ集計する。初回はオフセットを EOF に置く。
     オフセットはファイル名ごとに持ち、ファイルの同一性（st_dev・st_ino）と
     読み終えた位置の直前の指紋も併せて持つ。同じ名前への置き換えと、同じ
-    ファイルの切り詰め後の再成長を見分けたら、先頭から読み直す。"""
+    ファイルの切り詰め後の再成長を見分けたら、先頭から読み直す。別名への
+    改名では、同一性（st_dev・st_ino）を鍵にする cursors_by_id でカーソルを
+    引き継ぎ、計上済みのレコードを二重に数えない。"""
     first = not st.get("initialized")
     ids = st.setdefault("file_ids", {})
     marks = st.setdefault("file_marks", {})
+    # 同一性（st_dev・st_ino）を鍵にするカーソル表。ファイル名が変わっても
+    # 同じファイルならカーソルを引き継ぐ。旧状態（file_ids のみ）からは
+    # 初回に移行する。
+    by_id = st.setdefault("cursors_by_id", {})
+    if not by_id and ids:
+        for old_name, old_ident in ids.items():
+            if isinstance(old_ident, list) and len(old_ident) == 2:
+                idk = f"{old_ident[0]}:{old_ident[1]}"
+                by_id[idk] = {
+                    "offset": int(st["offsets"].get(old_name, 0)),
+                    "mark": marks.get(old_name, ""),
+                }
     paths = sorted(glob.glob(os.path.join(LOG_DIR, "*.jsonl")))
     present = {os.path.basename(p) for p in paths}
+    present_ids = set()
+    for p in paths:
+        try:
+            pst = os.stat(p)
+            present_ids.add(f"{pst.st_dev}:{pst.st_ino}")
+        except OSError:
+            pass
     for path in paths:
         name = os.path.basename(path)
         try:
@@ -412,23 +439,35 @@ def ingest(st):
                 continue
             size = fst.st_size
             ident = [fst.st_dev, fst.st_ino]
+            id_key = f"{fst.st_dev}:{fst.st_ino}"
+            present_ids.add(id_key)
             if first:
                 st["offsets"][name] = size
                 ids[name] = ident
                 marks[name] = _tail_mark(f, size)
+                by_id[id_key] = {"offset": size, "mark": marks[name]}
                 continue
-            off = int(st["offsets"].get(name, 0))
             prev = ids.get(name)
-            if prev is not None and list(prev) != ident:
-                off = 0  # 同じ名前に別のファイルが置かれた
-            elif off > size:
+            cur_id = by_id.get(id_key)
+            if prev is not None and list(prev) == ident:
+                off = int(st["offsets"].get(name, 0))
+                prev_mark = marks.get(name)
+            elif cur_id is not None:
+                # 別名の *.jsonl へ改名された同じファイル：カーソルを引き継ぐ
+                off = int(cur_id.get("offset", 0))
+                prev_mark = cur_id.get("mark")
+            else:
+                off = 0  # 新しいファイル、または同じ名前に別のファイルが置かれた
+                prev_mark = None
+            if off > size:
                 off = 0  # 切り詰められた
-            elif off > 0 and name in marks and _tail_mark(f, off) != marks[name]:
+            elif off > 0 and prev_mark and _tail_mark(f, off) != prev_mark:
                 off = 0  # 切り詰められた後、元の位置以上まで再び伸びた
             ids[name] = ident
             if off == size:
                 st["offsets"][name] = off
                 marks[name] = _tail_mark(f, off)
+                by_id[id_key] = {"offset": off, "mark": marks[name]}
                 continue
             f.seek(off)
             pos = off         # 完全なレコードの直後まで進めた位置（保存するカーソル）
@@ -463,6 +502,7 @@ def ingest(st):
                     skipping = True
             st["offsets"][name] = pos
             marks[name] = _tail_mark(f, pos)
+            by_id[id_key] = {"offset": pos, "mark": marks[name]}
             if dropped or skipping:
                 print(f"警告: {name} で上限（{INGEST_MAX_RECORD_BYTES} バイト）を超える行を"
                       f"{dropped} 件捨てた"
@@ -487,6 +527,9 @@ def ingest(st):
             for name in list(d.keys()):
                 if name not in present:
                     del d[name]
+        for idk in list(by_id.keys()):
+            if idk not in present_ids:
+                del by_id[idk]
 
 
 def window_stats(st, end_dt, span_sec):
@@ -990,7 +1033,7 @@ def set_flag(level, at_dt):
         _remove_own_flag(FLAG_ESCALATE)
 
 
-def main():
+def _main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--snapshot", action="store_true")
     ap.add_argument("--replay", default=None, help="ISO8601。その時刻で遡及判定（読み取りのみ）")
@@ -1251,6 +1294,19 @@ def _run_normal(now_fn):
                 last_auto_lift=st.get("last_auto_lift"), auto_lift=auto_lift,
                 gap_reset=gap_reset, sensors_missing=sensors_missing)
     return 0
+
+
+def main():
+    try:
+        return _main()
+    except (StateError, WatchLockError) as e:
+        # 既存の状態ファイルが読めない・見張りロックが取れない時は、
+        # 状態・ブリーフ・判定ログのいずれも書かずに失敗で終了する
+        # （前回の状態が鮮度切れになり、読み手が fail-closed に倒れる）。
+        # 通常実行（_run_normal の load_state）と snapshot 経路の
+        # load_state の両方をこの捕捉で覆う。
+        print(f"congestion_watch: {e}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
