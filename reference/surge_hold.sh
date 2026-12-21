@@ -53,15 +53,28 @@ FLAG="${GATE_SURGE_HOLD:-$STATE_DIR/SURGE_HOLD}"
 # ロックファイルは所有者だけが読み書きできる形（0600）で作り、既存の
 # ものも 0600 へ締める（他の利用者が開いてロックを握り続け、書き換えを
 # 止める経路を塞ぐ。ゲートの _open_lock_fd と同じ扱い）。flock(1) が
-# 無い・締められない・開けない環境では、ロック無しで続ける（ゲートの
-# _file_lock と同じ扱い）。ロックはこの台本の終了時に外れる。
+# 無い・締められない・開けない・取得できない環境では、ロック無しで
+# 続けず、変更せずに失敗で終了する（fail-closed。非常用の off も
+# 同じく止まるため、ロックの取れない環境では off も使えない）。
+# ロックはこの台本の終了時に外れる。
 _lock() {
-  mkdir -p "$(dirname "$FLAG")"
-  command -v flock >/dev/null 2>&1 || return 0
-  ( umask 077; : >> "$FLAG.lock" ) 2>/dev/null || return 0
-  chmod 600 "$FLAG.lock" 2>/dev/null || return 0
-  if { command exec 9>>"$FLAG.lock"; } 2>/dev/null; then
-    flock 9 || true
+  mkdir -p "$(dirname "$FLAG")" || {
+    echo "SURGE_HOLD のディレクトリを作成できないため変更しない: $(dirname "$FLAG")" >&2; exit 1
+  }
+  if ! command -v flock >/dev/null 2>&1; then
+    echo "flock が見つからないため、共有ロックを取れず SURGE_HOLD を変更しない: $FLAG" >&2; exit 1
+  fi
+  if ! ( umask 077; : >> "$FLAG.lock" ) 2>/dev/null; then
+    echo "SURGE_HOLD のロックファイルを作成できないため変更しない: $FLAG.lock" >&2; exit 1
+  fi
+  if ! chmod 600 "$FLAG.lock" 2>/dev/null; then
+    echo "SURGE_HOLD のロックファイルの権限を 0600 にできないため変更しない: $FLAG.lock" >&2; exit 1
+  fi
+  if ! { command exec 9>>"$FLAG.lock"; } 2>/dev/null; then
+    echo "SURGE_HOLD のロックファイルを開けないため変更しない: $FLAG.lock" >&2; exit 1
+  fi
+  if ! flock 9; then
+    echo "SURGE_HOLD の共有ロックを取得できないため変更しない: $FLAG.lock" >&2; exit 1
   fi
 }
 case "${1:-status}" in
@@ -73,7 +86,9 @@ case "${1:-status}" in
       echo "既存の手動ホールドがあるため置き換えない。先に off で解除すること: $FLAG" >&2; exit 1
     fi
     mkdir -p "$(dirname "$FLAG")"
-    TMP="$FLAG.tmp.$$"
+    TMP="$(mktemp "${FLAG}.tmp.XXXXXX")" || {
+      echo "SURGE_HOLD の一時ファイルを作れなかったため、フラグは置いていない" >&2; exit 1
+    }
     trap 'rm -f "$TMP"' EXIT
     # 書き込みと改名を分け、どちらかが失敗したら成功を表示する前に終える
     # （&& の中では set -e が止めないため）。1行目の時刻は記録用なので
@@ -96,7 +111,9 @@ case "${1:-status}" in
       echo "既存の手動ホールドがあるため置き換えない。終了時刻・理由を変える時は、先に off で解除してから置き直すこと: $FLAG" >&2; exit 1
     fi
     mkdir -p "$(dirname "$FLAG")"
-    TMP="$FLAG.tmp.$$"
+    TMP="$(mktemp "${FLAG}.tmp.XXXXXX")" || {
+      echo "SURGE_HOLD の一時ファイルを作れなかったため、フラグは置いていない" >&2; exit 1
+    }
     trap 'rm -f "$TMP"' EXIT
     # 書き込みと改名を分ける（on と同じ）。手動の印の行が一時ファイルに
     # 入ったことを確かめてから置く（印が欠けると自動解除の対象に落ちるため）。
