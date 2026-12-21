@@ -183,7 +183,83 @@ case "$_stop_rc" in
 esac
 path_state "$HOLD"; _hold_rc=$?
 case "$_hold_rc" in
-  0|1) : ;;
+  0) : ;;
+  1)
+    # 不在を確定観測した時は、ゲートの read_hold と同じく、初回観測の
+    # 記録と読めない until の警告済み記録を空にする（単独の開始時
+    # チェックだけが動く環境で、不在後に同一本文の手動ホールドを
+    # 置き直した時に旧観測時刻を再利用し、打ち切り済みとして通して
+    # しまうことを防ぐ）。HOLD.lock は取らない（ゲートの read_hold も
+    # 取らない。不在の再確認はロック無しで行い、状態の書き換えだけを
+    # HOLD_STATE のロックで直列化する。点検 M2 への対処）。
+    "$PY" - "$HOLD" "$HOLD_STATE_PATH" 2>/dev/null <<'PYEOF' || true
+import fcntl, json, os, stat, sys, tempfile
+
+hold_path, hold_state = sys.argv[1], sys.argv[2]
+
+def open_lock(p):
+    os.makedirs(os.path.dirname(os.path.abspath(p)), exist_ok=True)
+    fd = os.open(p, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("not regular")
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError:
+            if os.fstat(fd).st_mode & 0o077:
+                raise
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        return fd
+    except OSError:
+        os.close(fd)
+        raise
+
+try:
+    os.stat(hold_path)
+    # ロック取得後に在るなら消さない
+    sys.exit(0)
+except FileNotFoundError:
+    pass
+except OSError:
+    sys.exit(0)
+
+sfd = None
+try:
+    sfd = open_lock(hold_state + ".lock")
+    try:
+        with open(hold_state, encoding="utf-8") as f:
+            hs = json.load(f)
+    except FileNotFoundError:
+        sys.exit(0)
+    if not isinstance(hs, dict):
+        sys.exit(0)
+    changed = False
+    if hs.get("manual_first_seen"):
+        hs["manual_first_seen"] = {}
+        changed = True
+    if hs.get("manual_unparseable_warned"):
+        hs["manual_unparseable_warned"] = []
+        changed = True
+    if not changed:
+        sys.exit(0)
+    parent = os.path.dirname(os.path.abspath(hold_state))
+    tfd, tmp = tempfile.mkstemp(prefix=os.path.basename(hold_state) + ".tmp.", dir=parent)
+    try:
+        with os.fdopen(tfd, "w", encoding="utf-8") as f:
+            json.dump(hs, f, ensure_ascii=False)
+        os.replace(tmp, hold_state)
+    except Exception:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+except OSError:
+    pass
+finally:
+    if sfd is not None:
+        os.close(sfd)
+PYEOF
+    ;;
   *) skip "停止フラグ（SURGE_HOLD）の有無を確かめられない（fail-closed）" ;;
 esac
 if [ "$_hold_rc" -eq 0 ]; then
@@ -195,7 +271,7 @@ if [ "$_hold_rc" -eq 0 ]; then
   # 通す（この後の level 判定には従う）。区分が渡されなければ従来どおり
   # 見送る。判定に失敗したら見送る（fail-closed）。
   HOLD_VERDICT="$("$PY" - "$HOLD" "${START_CHECK_TIER:-}" "${START_CHECK_DEADLINE:-}" "$HEAVY" "$HOLD_STATE_PATH" 2>/dev/null <<'PYEOF'
-import fcntl, hashlib, json, os, re, sys
+import fcntl, hashlib, json, os, re, sys, tempfile
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -217,7 +293,7 @@ try:
         text = f.read()
 except Exception:
     print("SKIP 停止フラグ（SURGE_HOLD）あり（読み取り失敗）"); sys.exit(0)
-m = re.search(r"release:\s*manual\s+until\s+(\S+)", text)
+m = re.search(r"release:\s*manual\s+until(?:[ \t]+(\S+))?", text)
 if m:
     # 手動扱いの打ち切り（設置＋GATE_MANUAL_HOLD_MAX_SEC 秒、既定 7200。
     # ゲートと同じ値を渡すこと）。不正な値は既定へ戻す（ゲートは不正値で
@@ -226,7 +302,7 @@ if m:
         cap_sec = int(os.environ.get("GATE_MANUAL_HOLD_MAX_SEC", "7200"))
     except ValueError:
         cap_sec = 7200
-    raw = m.group(1)
+    raw = m.group(1) or ""
     until = None
     if re.search(r"[T ]\d{2}:\d{2}", raw):
         try:
@@ -293,16 +369,21 @@ if m:
                     for k in list(seen.keys())[:-8]:
                         del seen[k]
                 hs["manual_first_seen"] = seen
-                tmp = hold_state + ".tmp.%d" % os.getpid()
+                parent = os.path.dirname(os.path.abspath(hold_state))
+                tmp = None
                 try:
-                    with open(tmp, "w", encoding="utf-8") as f:
+                    tfd, tmp = tempfile.mkstemp(
+                        prefix=os.path.basename(hold_state) + ".tmp.", dir=parent)
+                    with os.fdopen(tfd, "w", encoding="utf-8") as f:
                         json.dump(hs, f, ensure_ascii=False)
                     os.replace(tmp, hold_state)
+                    tmp = None
                 except OSError:
-                    try:
-                        os.remove(tmp)
-                    except OSError:
-                        pass
+                    if tmp is not None:
+                        try:
+                            os.remove(tmp)
+                        except OSError:
+                            pass
     finally:
         if lock_fd is not None:
             os.close(lock_fd)
