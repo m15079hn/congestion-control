@@ -37,22 +37,55 @@ MEMO="${2:-}"
 # 24時間より古い行の掃除（行頭の ISO 日付で粗く切る。厳密な窓判定は見張り側）
 CUTOFF=$(tzdate -d '24 hours ago' +%Y-%m-%dT%H:%M:%S 2>/dev/null || tzdate -v-24H +%Y-%m-%dT%H:%M:%S)
 LOCK="$MARKER.lock"
-TMP="$MARKER.tmp.$$"
-trap 'rm -f "$TMP"' EXIT
-update_marker() {
-  printf '%s %s %s\n' "$TS" "$SRC" "$MEMO" >> "$MARKER"
-  awk -v c="$CUTOFF" '$1 >= c' "$MARKER" > "$TMP" && mv "$TMP" "$MARKER"
-}
-# ロックファイルは所有者だけが読み書きできる形（0600）で作り、既存の
-# ものも締める（他の利用者がロックを握り続けて追記を止める経路を塞ぐ）。
-# 締められない時はロック無しで追記する（flock が無い時と同じ扱い）。
-if command -v flock >/dev/null 2>&1 \
-   && ( umask 077; : >> "$LOCK" ) 2>/dev/null \
-   && chmod 600 "$LOCK" 2>/dev/null; then
-  (
-    flock -x 9
-    update_marker
-  ) 9>"$LOCK"
+# ロックファイルは symlink を辿らず（O_NOFOLLOW）所有者専用（0600）で
+# 開き、開いた fd に対して fchmod と flock を行う（パスを開き直さず、
+# リンク先の権限変更・切り詰めを防ぐ）。ロックが取れない・開けない時は
+# 失敗で終了し、未排他のまま書き換えない。
+if command -v python3 >/dev/null 2>&1; then
+  LOCK="$LOCK" TS="$TS" SRC="$SRC" MEMO="$MEMO" CUTOFF="$CUTOFF" MARKER="$MARKER" \
+  python3 - <<'PYEOF'
+import fcntl, os, stat, sys, tempfile
+
+lock_path = os.environ["LOCK"]
+marker_path = os.environ["MARKER"]
+ts, src, memo, cutoff = (
+    os.environ["TS"], os.environ["SRC"], os.environ["MEMO"], os.environ["CUTOFF"]
+)
+flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+fd = os.open(lock_path, flags, 0o600)
+try:
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        raise OSError("lock path is not a regular file")
+    try:
+        os.fchmod(fd, 0o600)
+    except OSError:
+        if os.fstat(fd).st_mode & 0o077:
+            raise
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    lines = []
+    try:
+        with open(marker_path, encoding="utf-8") as f:
+            lines = f.readlines()
+    except FileNotFoundError:
+        pass
+    lines.append(f"{ts} {src} {memo}\n")
+    kept = [ln for ln in lines if (ln.split(None, 1) or [""])[0] >= cutoff]
+    parent = os.path.dirname(os.path.abspath(marker_path))
+    tfd, tmp = tempfile.mkstemp(prefix=os.path.basename(marker_path) + ".tmp.", dir=parent)
+    try:
+        with os.fdopen(tfd, "w", encoding="utf-8") as tf:
+            tf.writelines(kept)
+        os.replace(tmp, marker_path)
+    except Exception:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+finally:
+    os.close(fd)
+PYEOF
 else
-  update_marker
+  echo "db_marker: python3 が無いため symlink 安全なロックを取得できず追記しない" >&2
+  exit 1
 fi
