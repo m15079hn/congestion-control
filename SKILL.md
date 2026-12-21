@@ -90,7 +90,7 @@ license: MIT
 | 直面している困りごと | 解決の要旨 | 開く how_to 単位（単独利用可）または参照先 | 備考 |
 |---|---|---|---|
 | 負荷飽和で応答が失敗してから止めても遅い／単発スパイクで警報が点滅する／他環境の閾値が合わない | 先行指標（S0〜S6）・4 段階（0〜3）・持続/複合/OOM・非対称ヒステリシス・温まり中扱い・相対較正原則（小流量環境での `s2_min_n`／`s3_min_n` 調整を含む） | [early-detection-and-levels.md](reference/howto/early-detection-and-levels.md) | 相対較正と Day A/B/E/F 実例を同梱 |
-| 並行投入がホスト資源を食い潰す／`remote` 委嘱が巻き添えで止まる／自己申告が素通りする／拒否出力が偽成功になる | 段階連動上限（N0・半分・0）・負荷区分（`remote`/`local`/`heavy`）・上位区分待ち（`--tier`）・核リスト照合・統治系事前登録・fail-closed・`acquire`/`release`・偽成功防止 4 観点 | [concurrency-gate-and-classes.md](reference/howto/concurrency-gate-and-classes.md) | 権限分離の限界・姉妹スキルとの level 2 既定差を明記 |
+| 並行投入がホスト資源を食い潰す／`remote` 委嘱が巻き添えで止まる／自己申告が素通りする／拒否出力が偽成功になる | 段階連動上限（N0・半分・0）・負荷区分（`remote`/`local`/`heavy`）・上位区分待ち（`--tier`）・核リスト照合・統治系事前登録・fail-closed・`acquire`/`release`・偽成功防止 4 観点・会話や種類ごとのレーン（未設定は直列） | [concurrency-gate-and-classes.md](reference/howto/concurrency-gate-and-classes.md) | 権限分離の限界・姉妹スキルとの level 2 既定差を明記 |
 | ゲートを入れたのに混雑が止まらない（スケジューラ直接起動の重い定期ジョブが素通り）／日次納品物が見送りで消える | 集約点外 6 経路の棚卸し・開始時チェック・重いジョブの `--heavy`（level 0＋負荷上限内）・日次納品物の先送り＋縮小形・開始時刻分散 | [bypass-paths-and-start-check.md](reference/howto/bypass-paths-and-start-check.md) | Day F 実例を同梱 |
 | 段階上昇時に既に走っている処理が止まらない／共有常駐プロセス（ブラウザ等）の自動再起動で状態が無言で欠ける | 非破壊 2 段（OS の優先度引き下げ〔例：Linux の `nice`/`ionice`〕・波区切りでの自主撤退）、共有常駐プロセス自動再起動の有効化前 7 手順 | [running-work-and-resident-restart.md](reference/howto/running-work-and-resident-restart.md) | 常駐再起動 7 手順は単独引用可 |
 | 「枠を使い切れ」の増強指示で上限が破られる／混雑時にチャット停止指示が届かない／人手解除待ちで放置される | 上限内最大化・段階増強・ローカル停止フラグ（`SURGE_HOLD`）・保持中の絞り込み・手動ホールドと自動解除 | [surge-and-local-stop-flag.md](reference/howto/surge-and-local-stop-flag.md) | 停止スイッチ・手動ホールド・自動フラグの使い分け表つき |
