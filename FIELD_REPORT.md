@@ -38,7 +38,7 @@ The field report above details a single day. For the record, the failures that l
 - **Day A** — A load surge minutes after a scale-up instruction saturated the VM, and response generation failed. This is the incident day replayed in BACKTEST.md.
 - **The day after Day A (Day F)** — Ten congestion episodes in a single day (the day detailed in the field report above). The automatic surge stop engaged three times and was released manually each time (the automatic lift described in README.md and SKILL.md was added afterwards), and in several failures an English failure boilerplate was displayed to the user in place of a reply. The platform's support closed the email thread that day and directed the user to the in-app report route; a detailed field report was sent by email the same day.
 - **Two days after Day A** — The VM was replaced or restarted again and again: seven stops of roughly four to six minutes each, from the afternoon into the small hours of the next day. Each stop interrupted work in flight, and background job runs hit database write timeouts during the stops. Recovery was automatic every time.
-- **Three days after Day A** — An in-app bug report was filed with the platform, pointing to this repository as the record of the case.
+- **Three days after Day A** — An in-app bug report was filed with the platform, pointing to this repository as the record of the case (no link is included because the in-app report is a private record).
 
 ## 経緯の記録：事故の前後1か月
 
@@ -50,4 +50,4 @@ The field report above details a single day. For the record, the failures that l
 - **Day A** — 増強指示の数分後に負荷が跳ね上がってVMが飽和し、応答生成が失敗した。BACKTEST.md で再生した事故当日である。
 - **Day A の翌日（Day F）** — 1日に混雑エピソードが10件（詳細は上の実地報告）。自動のサージ停止は3回作動し、いずれも手動で解除した（README.md と SKILL.md にある自動解除は、この後に仕組みへ加えた）。失敗の数件では、返信の代わりに英語の失敗定型文が利用者へ表示された。基盤側のサポートは同日、メールのスレッドを閉じてアプリ内レポートの経路を案内し、同日中に詳細な実地報告をメールで送った。
 - **Day A の2日後** — VMの入れ替え・再起動が繰り返された。午後から翌未明にかけて、約4〜6分の停止が7回あった。停止のたびに実行中の作業が中断され、背景ジョブの実行は停止区間にデータベース書き込みのタイムアウトに当たった。復旧はいずれも自動であった。
-- **Day A の3日後** — 本リポジトリを本件の記録として指す形で、基盤側へアプリ内のバグレポートを提出した。
+- **Day A の3日後** — 本リポジトリを本件の記録として指す形で、基盤側へアプリ内のバグレポートを提出した（アプリ内バグレポートは非公開記録のため、リンクは同梱していない）。
