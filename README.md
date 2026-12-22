@@ -8,7 +8,7 @@ Written in the portable `SKILL.md` format, so any agent runtime that reads that 
 
 持ち運びのできる `SKILL.md` 形式で書いてあり、この形式を読めるエージェント基盤（Claude Code・OpenAI Codex・GitHub Copilot・Cursor・Grok や独自のエージェント基盤など）ならどれでも、索引を読み込んで必要な how_to 単位だけを引ける。正本リポジトリ：https://github.com/m15079hn/congestion-control
 
-## Try in 1 minute (no Linux, no install — Mac / Windows / Web AI) ／ まず 1 分で試す（Linux・導入不要）
+## Try in 1 minute (no Linux, no install — Mac / Windows / Web AI) ／ まず 1 分で試す（Linux不要・導入不要）
 
 To keep a local copy for an agent that can read files, run `git clone https://github.com/m15079hn/congestion-control.git` (optional; the steps below need no download).
 
@@ -122,6 +122,7 @@ The sister skill describes the same four functions at the organization layer, wi
 ### Reference implementation (`reference/`) ／ 参照実装（Linux＋Python の一実例）
 - [reference/impl-linux-python.md](reference/impl-linux-python.md) — Complete Linux (`/proc`) + Python 3.11+ stdlib guide: prerequisites, resource-watcher spec, hook log schema, gate CLI & exit codes, 8-step rollout, quick start, and all 40 environment variables. ／ Linux＋Python 参照実装の前提・資源見張り仕様・ログスキーマ・CLI/終了コード・導入 8 手順・クイックスタート・全 40 環境変数。
 - Scripts & examples: [`reference/congestion_watch.py`](reference/congestion_watch.py), [`reference/concurrency_gate.py`](reference/concurrency_gate.py), [`reference/start_check.sh`](reference/start_check.sh), [`reference/surge_hold.sh`](reference/surge_hold.sh), [`reference/db_marker.sh`](reference/db_marker.sh), [`reference/core_keys.example.txt`](reference/core_keys.example.txt), [`reference/hook_log.example.jsonl`](reference/hook_log.example.jsonl), [`reference/brief.example.md`](reference/brief.example.md), [`reference/brief.example.json`](reference/brief.example.json).
+- Quick start (5-minute throwaway smoke test, Linux): [Quick start (Linux reference implementation, about five minutes) ／ クイックスタート（Linux 参照実装、5 分程度）](#quick-start-linux-reference-implementation-about-five-minutes--クイックスタートlinux-参照実装5-分程度). ／ クイックスタート（使い捨てスモークテスト・5 分・Linux）：[Quick start (Linux reference implementation, about five minutes) ／ クイックスタート（Linux 参照実装、5 分程度）](#quick-start-linux-reference-implementation-about-five-minutes--クイックスタートlinux-参照実装5-分程度)。
 - License: [LICENSE](LICENSE) (MIT).
 
 ### Verification & field archives ／ 検証・実地記録アーカイブ
@@ -170,6 +171,8 @@ cd congestion-control
 )
 ```
 
+Expected exit codes (on an idle host): `exit=0` (allowed) → `exit=3` (denied by the stop flag) → `exit=0` (allowed after release; on a busy host at level 2 or higher, `exit=3` is also expected). ／ 期待される終了コード（アイドルのホストの場合）：`exit=0`（許可）→ `exit=3`（停止フラグにより拒否）→ `exit=0`（解除後に許可。負荷の高いホストで level 2 以上が出た場合は `exit=3` でも仕様どおり）。
+
 ## Companion skill: drdaip-ai-leadership ／ 姉妹スキル：drdaip-ai-leadership
 
 This skill covers the *mechanism* layer (early detection, concurrency gating, stop flags, priority-tiered resumption, and external limits). Its sister skill, **[drdaip-ai-leadership](https://github.com/m15079hn/drdaip-ai-leadership)**, covers the *organization* layer (roles, verification, self-contained delegation, stalls, meetings, and ledgers). [`SKILL.md`](SKILL.md) embeds an auto-synced index of all 14 sister units with direct URLs so an agent can jump straight to the right unit. Both stand alone and can be used piecemeal or together.
@@ -185,12 +188,12 @@ This skill covers the *mechanism* layer (early detection, concurrency gating, st
 
 ## About the author ／ 著者について
 
-Nakamura (Dr.NKMR) is a Japanese occupational physician who runs a small occupational-health practice. In daily production work he supervises a team of AI agents from several vendors — drafting, verification, research, and supervision are divided among them — and these two skills are the operating patterns that came out of that work, written up as reusable how-to references. The design draws on medicine (including immunology), law, and organization theory. When these repositories change, the commit history is the record.
+Nakamura (Dr.NKMR) is a Japanese occupational physician who runs a small occupational-health practice. In daily production work he supervises a team of AI agents from several vendors — drafting, verification, research, and supervision are divided among them — and these two skills are the operating patterns that came out of that work, written up as reusable how-to references. The design draws on medicine (including immunology), law, and organization theory. When these repositories change, the commit history is the record. The author also uses the public name "Dr.daiP" (`@drdaip` on X, linked below) and publishes these repositories under the GitHub account `m15079hn`.
 
 - X: [@drdaip](https://x.com/drdaip)
 - Practice: [success-sangyoi.com](https://success-sangyoi.com/en/)
 
-著者の中村（Dr.NKMR）は日本の産業医で、小さな産業医事務所を営んでいる。日々の実務では、複数のベンダーのAIエージェントに起案・検証・調査・監督を分担させて仕事を回しており、この2つのスキルは、その運用の中から生まれた型を、再利用できる how_to として書き出したものである。設計には医学（免疫学を含む）・法学・組織論の視点を取り入れている。両リポジトリの更新の有無と日付は、コミット履歴がそのまま示す。
+著者の中村（Dr.NKMR）は日本の産業医で、小さな産業医事務所を営んでいる。日々の実務では、複数のベンダーのAIエージェントに起案・検証・調査・監督を分担させて仕事を回しており、この2つのスキルは、その運用の中から生まれた型を、再利用できる how_to として書き出したものである。設計には医学（免疫学を含む）・法学・組織論の視点を取り入れている。両リポジトリの更新の有無と日付は、コミット履歴がそのまま示す。著者は対外の名として「Dr.daiP」（下の X アカウント `@drdaip`）も用いており、両リポジトリは GitHub アカウント `m15079hn` で公開している。
 
 - X：[@drdaip](https://x.com/drdaip)
 - 事務所：[success-sangyoi.com](https://success-sangyoi.com)
@@ -200,3 +203,9 @@ Nakamura (Dr.NKMR) is a Japanese occupational physician who runs a small occupat
 The AI agents draft, collect, check, and cross-verify. The professional judgments — occupational-health decisions, the final wording of anything issued in the author's name, and every decision that affects a client — are the author's own, and nothing reaches a client without his review. These repositories contain generalized operating patterns only: no client information and no employee health information are published. Apart from the author's own public byline above (name, X account, and practice link), they contain no personal data. Every example is generalized and anonymized, and every file passes a mechanical identifier scan before it goes up.
 
 AIエージェントが担うのは、起案・収集・照合・相互の点検までである。産業医としての専門的な判断、著者の名で出す文書の最終文面、顧問先に影響する決定は全て著者自身が行い、著者の確認を通っていないものが顧問先へ出ることはない。また、このリポジトリにあるのは一般化した運用の型だけであり、顧問先の情報と従業員の健康情報は公開していない。上に書いた著者自身の公開用の表記（氏名、X、事務所へのリンク）を除き、個人を特定する情報は載せていない。事例は全て一般化・匿名化したものであり、ファイルは公開前に識別子の機械走査を通している。
+
+## License ／ ライセンス
+
+MIT. See [LICENSE](LICENSE) and the `license` field in [SKILL.md](SKILL.md).
+
+MIT。[LICENSE](LICENSE) および [SKILL.md](SKILL.md) の `license` 欄を参照。
