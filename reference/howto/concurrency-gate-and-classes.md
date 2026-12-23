@@ -7,6 +7,9 @@
 
 > **独立した how_to 単位（`congestion-control`：段階連動の同時実行上限・負荷区分・ゲートの基本作法）** — 仕組み全体を入れず、この単位だけでも参照・適用できる。OS・実行環境を問わず適用できる（参照実装の本体は [`reference/concurrency_gate.py`](../concurrency_gate.py)、CLI・終了コード・シェル `trap` 実装例は [`reference/impl-linux-python.md`](../impl-linux-python.md) を参照）。
 
+> **Reading guide:** To try this unit today, the English summary above and the section 「最小形（今日これだけやる）」 below are enough. 「解決（どうするか）」 and 「なぜ効くか（実地の裏付け）」 are for when you apply a specific part.
+> **読み方**：今日試すだけなら、読むのは「最小形（今日これだけやる）」の終わりまでで足りる。「解決（どうするか）」と「なぜ効くか（実地の裏付け）」は、個々の部分を実際に適用する時に開く。
+
 ---
 
 ## 直面する課題
