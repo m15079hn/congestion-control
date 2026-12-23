@@ -104,9 +104,13 @@ Written in the portable `SKILL.md` format, so any agent runtime that reads that 
 
 **変更の記録**：改訂は[コミット履歴](https://github.com/m15079hn/congestion-control/commits)に記録している。
 
-**Language note:** This README is in English and Japanese, but the skill itself is written mainly in Japanese: each how-to unit opens with a three-line English summary; `SKILL.md` includes English in its frontmatter description, entrance notes, agent summary, and the link to the sister skill's index; and of the records only `FIELD_REPORT.md` includes English (bilingual English/Japanese).
+**Latest version:** the main branch is always the latest. Tagged releases are snapshots and may be older; what changed since a release is visible in the commit history.
 
-**言語についての注記**：この README は英日の併記だが、スキルの本体は日本語が主体である。各 how_to 単位の冒頭に英語の3行要約があり、`SKILL.md` は frontmatter の `description`・入口の注記・AI 向けの英語要約・姉妹スキル索引への導線に英語がある。記録類のうち英語の本文があるのは `FIELD_REPORT.md`（英日併記）だけである。
+**最新版**：常に main ブランチが最新である。タグ付きのリリースはその時点の写しで、main より古いことがある。以後の変更はコミット履歴で確かめられる。
+
+**Language note:** This README is in English and Japanese, but the skill itself is written mainly in Japanese: each how-to unit opens with a three-line English summary; `SKILL.md` includes English in its frontmatter description, entrance notes, agent summary, and the link to the sister skill's index; and of the records only `FIELD_REPORT.md` includes English (bilingual English/Japanese). The sister skill `drdaip-ai-leadership` runs the other way: its English `SKILL.md` is authoritative and `SKILL.ja.md` carries the full Japanese text, split out so that the auto-loaded `SKILL.md` does not carry a full side-by-side translation.
+
+**言語についての注記**：この README は英日の併記だが、スキルの本体は日本語が主体である。各 how_to 単位の冒頭に英語の3行要約があり、`SKILL.md` は frontmatter の `description`・入口の注記・AI 向けの英語要約・姉妹スキル索引への導線に英語がある。記録類のうち英語の本文があるのは `FIELD_REPORT.md`（英日併記）だけである。姉妹スキル `drdaip-ai-leadership` は向きが逆で、英語の `SKILL.md` を正文とし、日本語の全文を `SKILL.ja.md` に分けている。自動で読み込まれる `SKILL.md` に全文の対訳を抱えさせないためである。
 
 When you run many agents at once — subagents, background jobs, scheduled workers, resident watchers — the bottleneck becomes how much runs at the same time. **You do not need to adopt the whole machinery or run Linux.** This pack separates OS-neutral operating patterns from one concrete reference implementation:
 
@@ -223,9 +227,9 @@ Nakamura (Dr.NKMR) is a Japanese occupational physician who runs a small occupat
 
 ## How the work is divided, and what is not published ／ 仕事の分担と、公開していないもの
 
-The AI agents draft, collect, check, and cross-verify. The professional judgments — occupational-health decisions, the final wording of anything issued in the author's name, and every decision that affects a client — are the author's own, and nothing reaches a client without his review. These repositories contain generalized operating patterns only: no client information and no employee health information are published. Apart from the author's own public byline above (name, X account, and practice link), they contain no personal data. Every example is generalized and anonymized, and every file passes a mechanical identifier scan before it goes up.
+The AI agents draft, collect, check, and cross-verify. The professional judgments — occupational-health decisions, the final wording of anything issued in the author's name, and every decision that affects a client — are the author's own, and nothing reaches a client without his review. These repositories contain generalized operating patterns only: no client information and no employee health information are published. Apart from the author's own public byline above (name, X account, and practice link) and the contact email address under "Reporting issues and feedback", they contain no personal data. Every example is generalized and anonymized, and every file passes a mechanical identifier scan before it goes up.
 
-AIエージェントが担うのは、起案・収集・照合・相互の点検までである。産業医としての専門的な判断、著者の名で出す文書の最終文面、顧問先に影響する決定は全て著者自身が行い、著者の確認を通っていないものが顧問先へ出ることはない。また、このリポジトリにあるのは一般化した運用の型だけであり、顧問先の情報と従業員の健康情報は公開していない。上に書いた著者自身の公開用の表記（氏名、X、事務所へのリンク）を除き、個人を特定する情報は載せていない。事例は全て一般化・匿名化したものであり、ファイルは公開前に識別子の機械走査を通している。
+AIエージェントが担うのは、起案・収集・照合・相互の点検までである。産業医としての専門的な判断、著者の名で出す文書の最終文面、顧問先に影響する決定は全て著者自身が行い、著者の確認を通っていないものが顧問先へ出ることはない。また、このリポジトリにあるのは一般化した運用の型だけであり、顧問先の情報と従業員の健康情報は公開していない。上に書いた著者自身の公開用の表記（氏名、X、事務所へのリンク）と、「不具合の報告と連絡先」に載せた連絡用のメールアドレスを除き、個人を特定する情報は載せていない。事例は全て一般化・匿名化したものであり、ファイルは公開前に識別子の機械走査を通している。
 
 ## License ／ ライセンス
 
