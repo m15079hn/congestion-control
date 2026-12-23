@@ -1,4 +1,4 @@
-# 復旧条件と優先順位つき再開（3区分・三段制御・逐次改定）
+# Urgent requests get stuck behind background jobs after recovery ／ 復旧条件と優先順位つき再開（3区分・三段制御・逐次改定）
 
 > **In English (3-line summary)**
 > - **Problem:** On resumption the backlog flows in arrival order so background production overtakes user requests, releasing everything at once re-triggers congestion, simultaneous edits to a shared plan overshoot, and a gate rejection next to `resume_ok: true` looks like a bug.
