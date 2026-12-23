@@ -1,4 +1,4 @@
-# 混雑の早期検知・4段階判定・閾値の較正
+# Replies fail before any alarm fires, or alarms flap on single spikes ／ 混雑の早期検知・4段階判定・閾値の較正
 
 > **In English (3-line summary)**
 > - **Problem:** Stopping work only after responses fail is too late, and detection is misled by single spikes, triggers that need every condition at once, empty warm-up windows, and thresholds borrowed from another host.
