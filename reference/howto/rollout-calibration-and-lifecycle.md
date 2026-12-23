@@ -7,6 +7,9 @@
 
 > **独立した how_to 単位（`congestion-control`：実行の場所による読み替え・運用の注意・運用後の見直し）** — 仕組み全体を入れず、導入前のリスク設計・環境適合・運用後の保守と退役判断のために単独で参照できる。OS・実行環境を問わず適用できる。本文中の基本用語（核／非核・ブリーフ・温まり等）は [`SKILL.md`](../../SKILL.md)、非核上限 `N0`・核リスト・集約点は [`concurrency-gate-and-classes.md`](concurrency-gate-and-classes.md)、資源見張りへの相乗り仕様は [`reference/impl-linux-python.md`](../impl-linux-python.md) を参照。
 
+> **Reading guide:** To try this unit today, the English summary above and the section 「最小形（今日これだけやる）」 below are enough. 「解決（どうするか）」 and 「なぜ効くか（実地の裏付け）」 are for when you apply a specific part.
+> **読み方**：今日試すだけなら、読むのは「最小形（今日これだけやる）」の終わりまでで足りる。「解決（どうするか）」と「なぜ効くか（実地の裏付け）」は、個々の部分を実際に適用する時に開く。
+
 ---
 
 ## 直面する課題
