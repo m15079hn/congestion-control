@@ -1,4 +1,4 @@
-# 同時実行ゲート・負荷区分・fail-closed・偽成功の防止
+# Too many parallel agent jobs overload one host ／ 同時実行ゲート・負荷区分・fail-closed・偽成功の防止
 
 > **In English (3-line summary)**
 > - **Problem:** Each caller decides on its own that there is still room, remote delegations get stopped by host congestion, self-declared "core" flags slip past the caps, and a rejection message gets mistaken for a delivered result.
