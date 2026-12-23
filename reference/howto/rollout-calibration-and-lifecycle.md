@@ -1,4 +1,4 @@
-# 実行場所への読み替え・影運用（警告モード）・定期点検・縮小と退役
+# A new safeguard blocks real work on day one, or its thresholds go stale ／ 実行場所への読み替え・影運用（警告モード）・定期点検・縮小と退役
 
 > **In English (3-line summary)**
 > - **Problem:** Forcing a new gate onto every path at once stops legitimate work, host monitoring gets misapplied to sleeping laptops or provider-hosted runs, and thresholds and core lists go stale after adoption.
