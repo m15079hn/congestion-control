@@ -1,4 +1,4 @@
-# ゲートを通らない経路の棚卸しと定期ジョブの開始時チェック
+# A concurrency gate is in place, but scheduled jobs still pile up ／ ゲートを通らない経路の棚卸しと定期ジョブの開始時チェック
 
 > **In English (3-line summary)**
 > - **Problem:** A gate only stops work routed through it, so heavy jobs started directly by the scheduler bypass it, harm can appear while the level is still 1, a skipped once-a-day deliverable disappears silently, and start times pile up.
