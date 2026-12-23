@@ -7,6 +7,9 @@
 
 > **独立した how_to 単位（`congestion-control`：増強指示の運用・停止フラグ保持中の絞り込み・手動ホールドと自動解除）** — 仕組み全体を入れず、この単位だけでも参照・適用できる。OS・実行環境を問わず適用できる（`surge_hold.sh` と `autolift` の具体操作は [`reference/impl-linux-python.md`](../impl-linux-python.md) を参照）。本スキルの段階・ゲート・区分を導入していない環境では、第1〜第3区分や核リスト・統治系を自環境の優先順位と基幹作業の一覧へ読み替える（基本用語は [`SKILL.md`](../../SKILL.md)、区分は [`priority-tiered-resume.md`](priority-tiered-resume.md)、核リスト・負荷区分・統治系は [`concurrency-gate-and-classes.md`](concurrency-gate-and-classes.md) を参照）。
 
+> **Reading guide:** To try this unit today, the English summary above and the section 「最小形（今日これだけやる）」 below are enough. 「解決（どうするか）」 and 「なぜ効くか（実地の裏付け）」 are for when you apply a specific part.
+> **読み方**：今日試すだけなら、読むのは「最小形（今日これだけやる）」の終わりまでで足りる。「解決（どうするか）」と「なぜ効くか（実地の裏付け）」は、個々の部分を実際に適用する時に開く。
+
 ---
 
 ## 直面する課題
