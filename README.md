@@ -6,17 +6,19 @@
 
 Minimum steps (Linux, Python 3.11+, about five minutes; writes only to a throwaway temporary directory):
 
-1. `git clone https://github.com/m15079hn/congestion-control.git && cd congestion-control`
-2. Run the smoke-test block in [Quick start](#quick-start-linux-reference-implementation-about-five-minutes--クイックスタートlinux-参照実装5-分程度) below (skip the first two lines of the block if you already ran step 1).
-3. On an idle host, the three exit codes read `exit=0` → `exit=3` (blocked by the stop flag) → `exit=0` (allowed after release).
+Not on Linux, or nothing to run right now: [Try in 1 minute](#try-in-1-minute-no-linux-no-install--mac--windows--web-ai--まず-1-分で試すlinux不要導入不要) needs no install.
+
+1. Run the smoke-test block in [Quick start](#quick-start-linux-reference-implementation-about-five-minutes--クイックスタートlinux-参照実装5-分程度) below. Its first two lines clone the repository and enter it.
+2. On an idle host, the three exit codes read `exit=0` → `exit=3` (blocked by the stop flag) → `exit=0` (allowed after release).
 
 The unit behind this test: [`reference/howto/surge-and-local-stop-flag.md`](reference/howto/surge-and-local-stop-flag.md)
 
 最小手順（Linux・Python 3.11 以上・約5分。書き込みは使い捨ての一時フォルダだけ）：
 
-1. `git clone https://github.com/m15079hn/congestion-control.git && cd congestion-control`
-2. 下の[クイックスタート](#quick-start-linux-reference-implementation-about-five-minutes--クイックスタートlinux-参照実装5-分程度)にあるスモークテストのブロックを実行する（手順1でクローン済みなら、ブロック先頭の2行は省く）。
-3. アイドルのホストでは、3つの終了コードが `exit=0` → `exit=3`（停止フラグで拒否）→ `exit=0`（解除後に許可）と並ぶ。
+Linux でない時、またはいま何も実行しない時は、[まず 1 分で試す](#try-in-1-minute-no-linux-no-install--mac--windows--web-ai--まず-1-分で試すlinux不要導入不要)（導入不要）がある。
+
+1. 下の[クイックスタート](#quick-start-linux-reference-implementation-about-five-minutes--クイックスタートlinux-参照実装5-分程度)にあるスモークテストのブロックを実行する。ブロックの先頭2行が、リポジトリのクローンとフォルダへの移動である。
+2. アイドルのホストでは、3つの終了コードが `exit=0` → `exit=3`（停止フラグで拒否）→ `exit=0`（解除後に許可）と並ぶ。
 
 この試験の元になる単位：[`reference/howto/surge-and-local-stop-flag.md`](reference/howto/surge-and-local-stop-flag.md)
 
@@ -61,7 +63,7 @@ cd congestion-control
 )
 ```
 
-Expected exit codes (on an idle host): `exit=0` (allowed) → `exit=3` (denied by the stop flag) → `exit=0` (allowed after release; on a busy host at level 2 or higher, `exit=3` is also expected). ／ 期待される終了コード（アイドルのホストの場合）：`exit=0`（許可）→ `exit=3`（停止フラグにより拒否）→ `exit=0`（解除後に許可。負荷の高いホストで level 2 以上が出た場合は `exit=3` でも仕様どおり）。
+Expected exit codes (on an idle host): `exit=0` (allowed) → `exit=3` (denied by the stop flag) → `exit=0` (allowed after release; on a busy host at level 2 or higher, `exit=3` is also expected). The last `exit=` line comes from `start_check.sh`, which prints nothing when the job may start, so only `exit=0` appears; when it declines, it prints one line beginning `start_check: skip` and gives `exit=3`. ／ 期待される終了コード（アイドルのホストの場合）：`exit=0`（許可）→ `exit=3`（停止フラグにより拒否）→ `exit=0`（解除後に許可。負荷の高いホストで level 2 以上が出た場合は `exit=3` でも仕様どおり）。 最後の `exit=` の行は `start_check.sh` のもので、開始してよい時は何も表示せず、`exit=0` だけが出る。見送る時は `start_check: skip` で始まる1行を出し、`exit=3` になる。
 
 ## Try in 1 minute (no Linux, no install — Mac / Windows / Web AI) ／ まず 1 分で試す（Linux不要・導入不要）
 
@@ -164,14 +166,16 @@ The sister skill describes the same four functions at the organization layer, wi
 - [SKILL.md](SKILL.md) — Troubleshooting index (core): partial-use guide, non-destructive policy, terms, OS-neutral architecture diagram, full index to all 8 how-to units, reference implementation guide, and verification archives. ／ 困りごとの索引（核）：部分利用の前提、非破壊方針、用語、OS 中立の全体像、全 8 how_to 単位への索引、参照実装と検証記録への案内。
 
 ### Standalone how-to units (`reference/howto/`) ／ 独立した how_to 単位（全 8 件・OS 不問）
-- [early-detection-and-levels.md](reference/howto/early-detection-and-levels.md) — Leading signals (S0–S6), 4 levels (0–3), asymmetric hysteresis, warm-up handling, and environment-relative calibration. ／ 先行指標・4 段階・非対称ヒステリシス・温まり扱い・閾値較正の原則。
-- [concurrency-gate-and-classes.md](reference/howto/concurrency-gate-and-classes.md) — Level-linked concurrency caps, load classes (`remote`/`local`/`heavy`), pre-listed core & pre-registered governance, fail-closed policy, and preventing false-success outputs. ／ 段階連動上限・負荷区分・核リスト・統治系事前登録・fail-closed・拒否出力の偽成功防止。
-- [bypass-paths-and-start-check.md](reference/howto/bypass-paths-and-start-check.md) — Auditing 6 bypass paths, scheduled-job start checks (`--heavy`), deferring once-a-day deliverables with fallback, and staggering start times. ／ 集約点外 6 経路の棚卸し・定期ジョブ開始時チェック（`--heavy`）・日次納品物の先送り・開始時刻分散。
-- [running-work-and-resident-restart.md](reference/howto/running-work-and-resident-restart.md) — Non-destructive running-work throttling (OS priority lowering such as `nice`/`ionice` on Linux, batch-boundary self-retreat) and the 7-step pre-enable verification procedure for shared resident-process auto-restarts. ／ 走行中処理の非破壊 2 段（OS の優先度引き下げ〔例：Linux の `nice`/`ionice`〕・波区切りでの自主撤退）と、共有常駐プロセス自動再起動の有効化前 7 手順。
-- [surge-and-local-stop-flag.md](reference/howto/surge-and-local-stop-flag.md) — Keeping surge instructions inside caps, local stop flag (`SURGE_HOLD`), hold filtering, manual-hold caps, and automatic release. ／ 上限内の段階増強・ローカル停止フラグ・保持中絞り込み・手動ホールドと自動解除。
-- [priority-tiered-resume.md](reference/howto/priority-tiered-resume.md) — Resume conditions, 3 priority tiers, three-stage control, serial plan revisions, and the `resumecheck` vs `acquire` FAQ. ／ 復旧条件・3 区分優先再開・三段制御・共有計画の逐次改定・FAQ。
-- [external-service-limits.md](reference/howto/external-service-limits.md) — Per-route stops for external API/deploy quotas (HTTP 429, etc.), `Retry-After`, separating preparation from publish, and shared-pool norms. ／ 外部サービス上限・経路単位停止・準備と反映の分離・共有枠の規範（クラウド単独利用可）。
-- [rollout-calibration-and-lifecycle.md](reference/howto/rollout-calibration-and-lifecycle.md) — Execution-profile adaptation (always-on / local laptop / cloud), shadow/warning mode rollout, 5-point periodic audit, scale-back/retire stages, and replay re-verification. ／ 実行場所読み替え・影運用（警告モード）・5 観点の定期点検・縮小→一部停止→退役・バックテスト再実施。
+Sizes: the number after each unit is the size of the whole file (1 KB = 1,000 bytes). In every unit, the part from the top down to the end of "Minimum start" is about 3.9–4.6 KB, and that part is enough for a first try. ／ 大きさ：各単位の後ろの数値はファイル全体の大きさである（1KB＝1,000バイト）。どの単位も、先頭から「最小形」の終わりまでは約3.9〜4.6KBで、初めて試すにはそこまでで足りる。
+
+- [early-detection-and-levels.md](reference/howto/early-detection-and-levels.md) (18.4 KB) — Leading signals (S0–S6), 4 levels (0–3), asymmetric hysteresis, warm-up handling, and environment-relative calibration. ／ 先行指標・4 段階・非対称ヒステリシス・温まり扱い・閾値較正の原則。
+- [concurrency-gate-and-classes.md](reference/howto/concurrency-gate-and-classes.md) (49.1 KB) — Level-linked concurrency caps, load classes (`remote`/`local`/`heavy`), pre-listed core & pre-registered governance, fail-closed policy, and preventing false-success outputs. ／ 段階連動上限・負荷区分・核リスト・統治系事前登録・fail-closed・拒否出力の偽成功防止。
+- [bypass-paths-and-start-check.md](reference/howto/bypass-paths-and-start-check.md) (19.9 KB) — Auditing 6 bypass paths, scheduled-job start checks (`--heavy`), deferring once-a-day deliverables with fallback, and staggering start times. ／ 集約点外 6 経路の棚卸し・定期ジョブ開始時チェック（`--heavy`）・日次納品物の先送り・開始時刻分散。
+- [running-work-and-resident-restart.md](reference/howto/running-work-and-resident-restart.md) (13.4 KB) — Non-destructive running-work throttling (OS priority lowering such as `nice`/`ionice` on Linux, batch-boundary self-retreat) and the 7-step pre-enable verification procedure for shared resident-process auto-restarts. ／ 走行中処理の非破壊 2 段（OS の優先度引き下げ〔例：Linux の `nice`/`ionice`〕・波区切りでの自主撤退）と、共有常駐プロセス自動再起動の有効化前 7 手順。
+- [surge-and-local-stop-flag.md](reference/howto/surge-and-local-stop-flag.md) (22.8 KB) — Keeping surge instructions inside caps, local stop flag (`SURGE_HOLD`), hold filtering, manual-hold caps, and automatic release. ／ 上限内の段階増強・ローカル停止フラグ・保持中絞り込み・手動ホールドと自動解除。
+- [priority-tiered-resume.md](reference/howto/priority-tiered-resume.md) (37.9 KB) — Resume conditions, 3 priority tiers, three-stage control, serial plan revisions, and the `resumecheck` vs `acquire` FAQ. ／ 復旧条件・3 区分優先再開・三段制御・共有計画の逐次改定・FAQ。
+- [external-service-limits.md](reference/howto/external-service-limits.md) (25.9 KB) — Per-route stops for external API/deploy quotas (HTTP 429, etc.), `Retry-After`, separating preparation from publish, and shared-pool norms. ／ 外部サービス上限・経路単位停止・準備と反映の分離・共有枠の規範（クラウド単独利用可）。
+- [rollout-calibration-and-lifecycle.md](reference/howto/rollout-calibration-and-lifecycle.md) (32.7 KB) — Execution-profile adaptation (always-on / local laptop / cloud), shadow/warning mode rollout, 5-point periodic audit, scale-back/retire stages, and replay re-verification. ／ 実行場所読み替え・影運用（警告モード）・5 観点の定期点検・縮小→一部停止→退役・バックテスト再実施。
 
 ### Reference implementation (`reference/`) ／ 参照実装（Linux＋Python の一実例）
 - [reference/impl-linux-python.md](reference/impl-linux-python.md) — Complete Linux (`/proc`) + Python 3.11+ stdlib guide: prerequisites, resource-watcher spec, hook log schema, gate CLI & exit codes, 8-step rollout, quick start, and all 40 environment variables. ／ Linux＋Python 参照実装の前提・資源見張り仕様・ログスキーマ・CLI/終了コード・導入 8 手順・クイックスタート・全 40 環境変数。
