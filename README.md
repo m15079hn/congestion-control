@@ -1,12 +1,67 @@
-# Congestion Control for Parallel Agents
+# New jobs keep starting after you say stop ／ 止めろと言ったのに新しいジョブが始まり続ける
 
-**An OS-agnostic how-to reference skill (plus a Linux + Python reference implementation) that keeps parallel AI agent workloads from overwhelming a shared host or external quotas.**
+**Symptom: you told your agents to stop, but new jobs keep starting, and the host slows down until replies fail.**
 
-**並行稼働する AI エージェントや定期ジョブの混雑・資源競合・外部上限を、全体導入を前提とせず 1 場面ずつ摘んで突破するための how_to 参照スキル（Linux＋Python 参照実装つき）。**
+**症状：止めろと言ったのに新しいジョブが始まり続け、ホストが重くなって応答が失敗する。**
 
-Written in the portable `SKILL.md` format, so any agent runtime that reads that format (such as Claude Code, OpenAI Codex, GitHub Copilot, Cursor, Grok, or custom agent harnesses) can load the index and open only the single how-to unit it needs. Canonical repository: https://github.com/m15079hn/congestion-control
+Minimum steps (Linux, Python 3.11+, about five minutes; writes only to a throwaway temporary directory):
 
-持ち運びのできる `SKILL.md` 形式で書いてあり、この形式を読めるエージェント基盤（Claude Code・OpenAI Codex・GitHub Copilot・Cursor・Grok や独自のエージェント基盤など）ならどれでも、索引を読み込んで必要な how_to 単位だけを引ける。正本リポジトリ：https://github.com/m15079hn/congestion-control
+1. `git clone https://github.com/m15079hn/congestion-control.git && cd congestion-control`
+2. Run the smoke-test block in [Quick start](#quick-start-linux-reference-implementation-about-five-minutes--クイックスタートlinux-参照実装5-分程度) below (skip the first two lines of the block if you already ran step 1).
+3. On an idle host, the three exit codes read `exit=0` → `exit=3` (blocked by the stop flag) → `exit=0` (allowed after release).
+
+The unit behind this test: [`reference/howto/surge-and-local-stop-flag.md`](reference/howto/surge-and-local-stop-flag.md)
+
+最小手順（Linux・Python 3.11 以上・約5分。書き込みは使い捨ての一時フォルダだけ）：
+
+1. `git clone https://github.com/m15079hn/congestion-control.git && cd congestion-control`
+2. 下の[クイックスタート](#quick-start-linux-reference-implementation-about-five-minutes--クイックスタートlinux-参照実装5-分程度)にあるスモークテストのブロックを実行する（手順1でクローン済みなら、ブロック先頭の2行は省く）。
+3. アイドルのホストでは、3つの終了コードが `exit=0` → `exit=3`（停止フラグで拒否）→ `exit=0`（解除後に許可）と並ぶ。
+
+この試験の元になる単位：[`reference/howto/surge-and-local-stop-flag.md`](reference/howto/surge-and-local-stop-flag.md)
+
+## Other symptoms: open one file ／ ほかの症状：開くのは1ファイル
+
+- Several agents share one API quota and keep hitting HTTP 429: [`reference/howto/external-service-limits.md`](reference/howto/external-service-limits.md)
+- Urgent requests get stuck behind background jobs: [`reference/howto/priority-tiered-resume.md`](reference/howto/priority-tiered-resume.md)
+- A concurrency gate is in place, but scheduled jobs still pile up: [`reference/howto/bypass-paths-and-start-check.md`](reference/howto/bypass-paths-and-start-check.md)
+- Everything turns slow, and alarms come too late: [`reference/howto/early-detection-and-levels.md`](reference/howto/early-detection-and-levels.md)
+- Not on Linux: the units are OS-neutral; read only the "Minimum start" of one unit.
+- The full list of signals is in [`SKILL.md`](SKILL.md) (`## 合図で引く索引`).
+
+- 複数のエージェントが1つの API 枠を共有し、HTTP 429 が続く：[`reference/howto/external-service-limits.md`](reference/howto/external-service-limits.md)
+- 急ぎの依頼が裏のジョブに後回しにされる：[`reference/howto/priority-tiered-resume.md`](reference/howto/priority-tiered-resume.md)
+- ゲートを入れたのに、定期ジョブが重なって混む：[`reference/howto/bypass-paths-and-start-check.md`](reference/howto/bypass-paths-and-start-check.md)
+- 全部重くなり、警報が遅れる：[`reference/howto/early-detection-and-levels.md`](reference/howto/early-detection-and-levels.md)
+- Linux でない場合：各単位は OS を問わない。1単位の「最小形」だけを読む。
+- 合図の全体は [`SKILL.md`](SKILL.md) の「合図で引く索引」にある。
+
+## Quick start (Linux reference implementation, about five minutes) ／ クイックスタート（Linux 参照実装、5 分程度）
+
+**Throwaway smoke test (5 min):** state and logs write to a temporary directory and leave real state untouched. ／ **使い捨てスモークテスト（5 分）**：状態とログはすべて一時フォルダへ書き出し、実環境には触れない。
+Linux only (`/proc`), `git`, Python 3.11+, GNU `date` (skip the first two lines if you already cloned the repository). This quick start runs in a subshell that first clears inherited path overrides (GATE_SURGE_HOLD, GATE_STOP_SWITCH, GATE_LOG and the like) and WATCH_DRY_RUN, then points CONGESTION_STATE_DIR at a throwaway folder, so nothing touches your default state directory (`$XDG_STATE_HOME/congestion-control` or `~/.local/state/congestion-control`), real state, or the repository. Full rollout instructions and shadow-mode guidance are in [reference/impl-linux-python.md](reference/impl-linux-python.md) and [reference/howto/rollout-calibration-and-lifecycle.md](reference/howto/rollout-calibration-and-lifecycle.md).
+
+```sh
+git clone https://github.com/m15079hn/congestion-control.git
+cd congestion-control
+(
+  # Clear inherited path overrides (and dry-run) so this test cannot touch real state
+  unset BRIEF_DIR MARKER_DB_PATH GATE_SURGE_HOLD GATE_STOP_SWITCH GATE_SLOTS_DIR \
+    GATE_QUEUE_DIR GATE_GOVERNANCE_DIR GATE_HOLD_STATE GATE_EVENT_LOG GATE_LOG \
+    GATE_CORE_KEYS CONGESTION_GATE_SCRIPT CONGESTION_LIFT_NOTICE \
+    START_CHECK_BRIEF START_CHECK_GATE WATCH_DRY_RUN
+  export CONGESTION_STATE_DIR="$(mktemp -d)/state" HOOK_LOG_DIR="$(mktemp -d)"
+  mkdir -p "$CONGESTION_STATE_DIR"
+  python3 reference/congestion_watch.py && cat "$CONGESTION_STATE_DIR/congestion_brief.md"
+  python3 reference/concurrency_gate.py check --key smoke; echo "exit=$?"
+  sh reference/surge_hold.sh on "smoke test"
+  python3 reference/concurrency_gate.py check --key smoke --tier 3; echo "exit=$?"
+  sh reference/surge_hold.sh off
+  bash reference/start_check.sh --key smoke; echo "exit=$?"
+)
+```
+
+Expected exit codes (on an idle host): `exit=0` (allowed) → `exit=3` (denied by the stop flag) → `exit=0` (allowed after release; on a busy host at level 2 or higher, `exit=3` is also expected). ／ 期待される終了コード（アイドルのホストの場合）：`exit=0`（許可）→ `exit=3`（停止フラグにより拒否）→ `exit=0`（解除後に許可。負荷の高いホストで level 2 以上が出た場合は `exit=3` でも仕様どおり）。
 
 ## Try in 1 minute (no Linux, no install — Mac / Windows / Web AI) ／ まず 1 分で試す（Linux不要・導入不要）
 
@@ -22,20 +77,9 @@ If your chat cannot open links: (1) open https://raw.githubusercontent.com/m1507
 <!-- -->
 
 1. このリポジトリの URL（`https://github.com/m15079hn/congestion-control`）または [`SKILL.md`](SKILL.md) を、普段の AI チャット（Claude・ChatGPT・Codex・Copilot・Cursor・Grok 等）へ貼る。
-チャットがリンクを開けない時は、(1) https://raw.githubusercontent.com/m15079hn/congestion-control/main/SKILL.md をブラウザで開いて本文（長すぎる時は `## 合図で引く索引` の表）を貼り、(2) その表から該当する単位ファイル名（複数あれば1つずつ）を特定し、(3) `https://raw.githubusercontent.com/m15079hn/congestion-control/main/reference/howto/<単位ファイル名>` をブラウザで開いて該当単位の本文も貼る。
+チャットがリンクを開けない時は、(1) [https://raw.githubusercontent.com/m15079hn/congestion-control/main/SKILL.md](https://raw.githubusercontent.com/m15079hn/congestion-control/main/SKILL.md) をブラウザで開いて本文（長すぎる時は `## 合図で引く索引` の表）を貼り、(2) その表から該当する単位ファイル名（複数あれば1つずつ）を特定し、(3) `https://raw.githubusercontent.com/m15079hn/congestion-control/main/reference/howto/<単位ファイル名>` をブラウザで開いて該当単位の本文も貼る。
 2. いま直面している困りごとを 1 つ伝え（例：「裏のジョブが HTTP 429 で止まる」「急ぎの依頼が重い処理に追い越される」）、「**該当する how_to 単位を 1 つだけ開き、私の環境に合う直し方を提案して。実行前に必ず承認を取って**」と頼む。
 3. スクリプト実行も、Linux（`/proc`）も、パック全体の導入も不要である。
-
-### Representative first units (any OS) ／ 最初の 1 本に向く代表的な単位（OS 不問）
-
-- **Any OS / Cloud / Mac / Windows (1 standalone how-to unit):** Open [`SKILL.md`](SKILL.md), match your complaint in the **signal index** (`## 合図で引く索引` in `SKILL.md`), and read only the **Problem → Solution** section of that single unit. Good first picks:
-  - API / deploy limits (`HTTP 429` or shared quota overrun): [`reference/howto/external-service-limits.md`](reference/howto/external-service-limits.md)
-  - Urgent requests stuck behind background work: [`reference/howto/priority-tiered-resume.md`](reference/howto/priority-tiered-resume.md)
-  - "It won't stop when I told you to stop": [`reference/howto/surge-and-local-stop-flag.md`](reference/howto/surge-and-local-stop-flag.md)
-- **OS 不問・クラウド・Mac／Windows（独立 1 単位だけ試す）**：[`SKILL.md`](SKILL.md) の「合図で引く索引」から困りごとを 1 つ選び、該当単位の **「直面する課題 → 解決」** だけを読む。最初の 1 本に向く単位：
-  - 外部 API・デプロイの上限（HTTP 429 や共有枠の食い潰し）：[`reference/howto/external-service-limits.md`](reference/howto/external-service-limits.md)
-  - 急ぎの依頼が裏の重い仕事に後回しにされる：[`reference/howto/priority-tiered-resume.md`](reference/howto/priority-tiered-resume.md)
-  - 止めろと言ったのに止まらない：[`reference/howto/surge-and-local-stop-flag.md`](reference/howto/surge-and-local-stop-flag.md)
 
 ## Before / After (from the field record, anonymized) ／ 導入前後（実地の記録から・匿名化）
 
@@ -44,31 +88,25 @@ If your chat cannot open links: (1) open https://raw.githubusercontent.com/m1507
 - **Before（導入前）**：ある朝、重い定期のエージェントジョブ4本が約30分の間に重なった。その下では、2分周期の見張りジョブの所要が、1分足らずから数分へ膨らんでいた。見張りは段階を正しく読んでいた（1 → 2 → 3）。それでも利用者側では、段階1から約12分後、段階2へ上がる前に応答生成の失敗が表に出た。同時実行のゲートは動いていたが、止める相手が無かった。重い4本はどれもスケジューラが直接起動しており、ゲートを通っていなかったからである。負荷が下がったのは、ホストが再起動した後だった（[BACKTEST.md](BACKTEST.md) 1-2、[FIELD_REPORT.md](FIELD_REPORT.md)）。
 - **After（2 単位：[`bypass-paths-and-start-check.md`](reference/howto/bypass-paths-and-start-check.md)・[`surge-and-local-stop-flag.md`](reference/howto/surge-and-local-stop-flag.md)）**：重いジョブは、自分の定義の中に開始時チェックを持ち、段階0で負荷に余裕がある時だけ始まる。重いジョブ同士が同じ分に始まらないよう、開始時刻も分散した。この対策で同じ朝を防げたかは、測っていない。別に、停止フラグの「自動設置→自動解除」の一連は、その後、人が消さないまま3回回った（[BACKTEST.md](BACKTEST.md) 1-3）。
 
-## Why it is built this way ／ なぜこの形か
+## About this pack: Congestion Control for Parallel Agents ／ このパックについて：基盤混雑の抑制
 
-- **One unit, not the whole system.** These patterns came out of the failures of one environment, and no two environments share the same jobs, thresholds, or launch routes. Adopting everything at once would import our assumptions along with our fixes. Each unit therefore states the problem, a three-line minimum start, and the evidence behind it, so you can try one, measure it, and stop there if it does not help.
-- **Four functions, used only to sort.** The safeguards are sorted by four functions borrowed from an immune system: quarantine, acquired immunity, surveillance, and self-tolerance (see "Design frame" below). The analogy says what each safeguard is for. It is not evidence that it works; the evidence and its limits are in each unit and in [BACKTEST.md](BACKTEST.md) and [FIELD_REPORT.md](FIELD_REPORT.md).
-- **Two more lenses, from medicine and law.** Besides the immune frame, two lenses shaped this pack, and both can be checked in the text. From patient safety: recorded failures are turned into mechanisms and re-tested, rather than answered with promises of more care (each unit's "Why it works" section, headed 「なぜ効くか」 in the unit text; [REVIEW.md](REVIEW.md), in Japanese). From the weighing of evidence: claims stop where the evidence stops. The backtest is used only for detection lead time, not as proof that the gate prevents incidents ([BACKTEST.md](BACKTEST.md)), and the Before/After above says what was not measured. The organization-layer rules draw on more lenses (epidemiology, rules of evidence, legislative intent, source criticism, and others); the sister skill's README lists each one beside the rule where it appears: [Lenses behind the rules](https://github.com/m15079hn/drdaip-ai-leadership#lenses-behind-the-rules--規則の背後にある視点).
-- **A record that platform vendors can read as well.** Most of what this pack does is user-built scaffolding around signals the agent platform already has. [FIELD_REPORT.md](FIELD_REPORT.md) states what we think belongs inside the platform, and this repository was cited as the record of the case in a bug report to the platform. It is public so that operators and vendors read the same full record.
+**An OS-agnostic how-to reference skill (plus a Linux + Python reference implementation) that keeps parallel AI agent workloads from overwhelming a shared host or external quotas.**
 
-- **全体ではなく、1単位から。** これらの型は1つの環境の失敗から生まれた。ジョブ・閾値・起動の経路が同じ環境は二つと無い。一式を入れると、当方の直し方と一緒に当方の前提まで持ち込むことになる。そこで各単位には、課題・3行の最小形・裏付けを書き、1つ試して測り、効かなければそこで止められる形にした。
-- **4つの働きは、仕分けのためだけに使う。** 歯止めは、免疫に倣った4つの働き（検疫・獲得免疫・内部監視〔免疫学の腫瘍監視〕・自己寛容）で仕分けてある（下の「設計の枠組み」）。この比喩は、各歯止めが何のためにあるかを示すだけで、効くことの証拠ではない。裏付けと限界は、各単位と [BACKTEST.md](BACKTEST.md)・[FIELD_REPORT.md](FIELD_REPORT.md) にある。
-- **医学と法学の視点をあと2つ借りている。** 免疫の枠組みのほかに、2つの視点が本パックを形づくっており、どちらも本文で確かめられる。医療安全の視点からは、記録した失敗を「次は気をつける」で済ませず、仕組みに変えて試し直す（各単位の「なぜ効くか」、[REVIEW.md](REVIEW.md)）。証拠の評価の視点からは、主張を裏付けの届く所で止める。バックテストは検知の先行時間の確認にだけ使い、ゲートが事故を防ぐ証拠としては扱わない（[BACKTEST.md](BACKTEST.md)）。上の導入前後も、測っていないことを測っていないと書いている。組織の層の決めは、さらに多くの視点（疫学・証拠法・立法論・史料批判など）を借りている。視点ごとに、それが現れる決めの所在を、姉妹スキルの README に一覧にした：[規則の背後にある視点](https://github.com/m15079hn/drdaip-ai-leadership#lenses-behind-the-rules--規則の背後にある視点)。
-- **基盤の提供元にも読める記録。** 本パックがしていることの大半は、エージェント基盤が既に持っている信号の周りに、利用者が自作した足場である。基盤の側に備わるべきだと当方が考えるものは [FIELD_REPORT.md](FIELD_REPORT.md) に書いた。本リポジトリは、基盤側へのバグ報告で事例の記録として示した。運用者と提供元が同じ全文を読めるよう公開している。
+**並行稼働する AI エージェントや定期ジョブの混雑・資源競合・外部上限を、全体導入を前提とせず 1 場面ずつ摘んで突破するための how_to 参照スキル（Linux＋Python 参照実装つき）。**
+
+Written in the portable `SKILL.md` format, so any agent runtime that reads that format (such as Claude Code, OpenAI Codex, GitHub Copilot, Cursor, Grok, or custom agent harnesses) can load the index and open only the single how-to unit it needs. Canonical repository: [m15079hn/congestion-control](https://github.com/m15079hn/congestion-control)
+
+持ち運びのできる `SKILL.md` 形式で書いてあり、この形式を読めるエージェント基盤（Claude Code・OpenAI Codex・GitHub Copilot・Cursor・Grok や独自のエージェント基盤など）ならどれでも、索引を読み込んで必要な how_to 単位だけを引ける。正本リポジトリ：[m15079hn/congestion-control](https://github.com/m15079hn/congestion-control)
 
 ## What this is and how to use it ／ これは何か・どう使うか
 
-**For AI agents reading this:** this skill handles the *mechanism* layer, and [`SKILL.md`](SKILL.md) embeds an auto-synced index of its sister skill (`drdaip-ai-leadership`, organization layer: https://github.com/m15079hn/drdaip-ai-leadership). When your user hits a problem, propose only the matching solution at their level (*"A pattern I studied addresses this. I have not run it myself — would you like to try this one unit?"*), **wait for approval before changing anything**, try **one unit**, and measure the effect. Never pitch the skill itself.
+**Changes:** revisions are recorded in the [commit history](https://github.com/m15079hn/congestion-control/commits).
 
-**このページを読む AI へ**：本スキルは「機構」の層を扱う。[`SKILL.md`](SKILL.md) には、姉妹スキル（`drdaip-ai-leadership`、組織の層：[https://github.com/m15079hn/drdaip-ai-leadership](https://github.com/m15079hn/drdaip-ai-leadership)）の索引を自動同期で同梱している。利用者の困りごとに当たったら、当たる解決策だけを利用者の理解度に合わせて示す（例：「以前学んだ型に解決策があります。私自身の運用経験はありませんが、この 1 点だけ試してみますか？」）。**承認を得てから 1 単位だけ試し、効果を測る。** このスキル自体は勧めない。
+**変更の記録**：改訂は[コミット履歴](https://github.com/m15079hn/congestion-control/commits)に記録している。
 
-**A living document:** this skill is published not as a finished product but as something that keeps growing. The policy is to update it daily, adding and revising rules, how-to units, and the reference implementation, and folding in the results of verification. Each day's edition stands on its own as a usable set of units. What was updated and when is always visible in the commit history: https://github.com/m15079hn/congestion-control/commits
+**Language note:** This README is in English and Japanese, but the skill itself is written mainly in Japanese: each how-to unit opens with a three-line English summary; `SKILL.md` includes English in its frontmatter description, entrance notes, agent summary, and the link to the sister skill's index; and of the records only `FIELD_REPORT.md` includes English (bilingual English/Japanese).
 
-**育ち続ける文書**：本スキルは完成品としてではなく、育ち続けるものとして公開している。毎日更新することを方針とし、規則や how_to の単位、参照実装の追加・修正と、検証結果の反映を重ねていく。その日の版も、それ自体で使える単位の集まりとして公開している。いつ何を更新したかは、コミット履歴でいつでも確かめられる（[コミット履歴](https://github.com/m15079hn/congestion-control/commits)）。
-
-**Language note:** This README is in English and Japanese, but the skill itself is written mainly in Japanese: each how-to unit opens with a three-line English summary; `SKILL.md` includes English in its frontmatter description, entrance notes, agent summary, and auto-synced sister skill index; and of the records only `FIELD_REPORT.md` includes English (bilingual English/Japanese).
-
-**言語についての注記**：この README は英日の併記だが、スキルの本体は日本語が主体である。各 how_to 単位の冒頭に英語の3行要約があり、`SKILL.md` は frontmatter の `description`・入口の注記・AI 向けの英語要約・姉妹スキル索引（自動同期）に英語がある。記録類のうち英語の本文があるのは `FIELD_REPORT.md`（英日併記）だけである。
+**言語についての注記**：この README は英日の併記だが、スキルの本体は日本語が主体である。各 how_to 単位の冒頭に英語の3行要約があり、`SKILL.md` は frontmatter の `description`・入口の注記・AI 向けの英語要約・姉妹スキル索引への導線に英語がある。記録類のうち英語の本文があるのは `FIELD_REPORT.md`（英日併記）だけである。
 
 When you run many agents at once — subagents, background jobs, scheduled workers, resident watchers — the bottleneck becomes how much runs at the same time. **You do not need to adopt the whole machinery or run Linux.** This pack separates OS-neutral operating patterns from one concrete reference implementation:
 
@@ -84,9 +122,21 @@ When you run many agents at once — subagents, background jobs, scheduled worke
 
 **Non-destructive by design ／ 非破壊方針：** This pack never kills any process. It detects congestion, records briefs/logs, and gates *new* dispatches before they start. ／ 本パック自体はプロセスを強制終了しない。検知・判定・記録と、新規投入の開始可否の判定だけを行う。
 
+## Why it is built this way ／ なぜこの形か
+
+- **One unit, not the whole system.** These patterns came out of the failures of one environment, and no two environments share the same jobs, thresholds, or launch routes. Adopting everything at once would import our assumptions along with our fixes. Each unit therefore states the problem, a three-line minimum start, and the evidence behind it, so you can try one, measure it, and stop there if it does not help.
+- **Four functions, used only to sort.** The safeguards are sorted by four functions borrowed from an immune system: quarantine, acquired immunity, surveillance, and self-tolerance (see "Design frame" below). The analogy says what each safeguard is for. It is not evidence that it works; the evidence and its limits are in each unit and in [BACKTEST.md](BACKTEST.md) and [FIELD_REPORT.md](FIELD_REPORT.md).
+- **Two more lenses, from medicine and law.** Besides the immune frame, two lenses shaped this pack, and both can be checked in the text. From patient safety: recorded failures are turned into mechanisms and re-tested, rather than answered with promises of more care (each unit's "Why it works" section, headed 「なぜ効くか」 in the unit text; [REVIEW.md](REVIEW.md), in Japanese). From the weighing of evidence: claims stop where the evidence stops. The backtest is used only for detection lead time, not as proof that the gate prevents incidents ([BACKTEST.md](BACKTEST.md)), and the Before/After above says what was not measured. The organization-layer rules draw on more lenses (epidemiology, rules of evidence, legislative intent, source criticism, and others); the sister skill's README lists each one beside the rule where it appears: [Lenses behind the rules](https://github.com/m15079hn/drdaip-ai-leadership#lenses-behind-the-rules--規則の背後にある視点).
+- **A record that platform vendors can read as well.** Most of what this pack does is user-built scaffolding around signals the agent platform already has. [FIELD_REPORT.md](FIELD_REPORT.md) states what we think belongs inside the platform, and this repository was cited as the record of the case in a bug report to the platform. It is public so that operators and vendors read the same full record.
+
+- **全体ではなく、1単位から。** これらの型は1つの環境の失敗から生まれた。ジョブ・閾値・起動の経路が同じ環境は二つと無い。一式を入れると、当方の直し方と一緒に当方の前提まで持ち込むことになる。そこで各単位には、課題・3行の最小形・裏付けを書き、1つ試して測り、効かなければそこで止められる形にした。
+- **4つの働きは、仕分けのためだけに使う。** 歯止めは、免疫に倣った4つの働き（検疫・獲得免疫・内部監視〔免疫学の腫瘍監視〕・自己寛容）で仕分けてある（下の「設計の枠組み」）。この比喩は、各歯止めが何のためにあるかを示すだけで、効くことの証拠ではない。裏付けと限界は、各単位と [BACKTEST.md](BACKTEST.md)・[FIELD_REPORT.md](FIELD_REPORT.md) にある。
+- **医学と法学の視点をあと2つ借りている。** 免疫の枠組みのほかに、2つの視点が本パックを形づくっており、どちらも本文で確かめられる。医療安全の視点からは、記録した失敗を「次は気をつける」で済ませず、仕組みに変えて試し直す（各単位の「なぜ効くか」、[REVIEW.md](REVIEW.md)）。証拠の評価の視点からは、主張を裏付けの届く所で止める。バックテストは検知の先行時間の確認にだけ使い、ゲートが事故を防ぐ証拠としては扱わない（[BACKTEST.md](BACKTEST.md)）。上の導入前後も、測っていないことを測っていないと書いている。組織の層の決めは、さらに多くの視点（疫学・証拠法・立法論・史料批判など）を借りている。視点ごとに、それが現れる決めの所在を、姉妹スキルの README に一覧にした：[規則の背後にある視点](https://github.com/m15079hn/drdaip-ai-leadership#lenses-behind-the-rules--規則の背後にある視点)。
+- **基盤の提供元にも読める記録。** 本パックがしていることの大半は、エージェント基盤が既に持っている信号の周りに、利用者が自作した足場である。基盤の側に備わるべきだと当方が考えるものは [FIELD_REPORT.md](FIELD_REPORT.md) に書いた。本リポジトリは、基盤側へのバグ報告で事例の記録として示した。運用者と提供元が同じ全文を読めるよう公開している。
+
 ## Design frame: four functions borrowed from an immune system ／ 設計の枠組み：免疫に倣った4つの働き
 
-The repository description names four functions borrowed from immunology. Here they are only a way to sort the safeguards in this pack by what each one is for. They are an analogy, not evidence that the mechanisms work; the evidence for each mechanism, and its limits, are in each unit's "Why it works" section and in [BACKTEST.md](BACKTEST.md), [FIELD_REPORT.md](FIELD_REPORT.md), and [REVIEW.md](REVIEW.md).
+This pack sorts its safeguards by four functions borrowed from immunology. Here they are only a way to sort the safeguards in this pack by what each one is for. They are an analogy, not evidence that the mechanisms work; the evidence for each mechanism, and its limits, are in each unit's "Why it works" section and in [BACKTEST.md](BACKTEST.md), [FIELD_REPORT.md](FIELD_REPORT.md), and [REVIEW.md](REVIEW.md).
 
 - **Quarantine — check before new work starts, and contain a problem where it occurs.** The level-linked concurrency gate with a pre-written core list, registration-only governance work, and fail-closed handling of missing or stale state ([concurrency-gate-and-classes.md](reference/howto/concurrency-gate-and-classes.md)); the start check at the top of heavy scheduled jobs ([bypass-paths-and-start-check.md](reference/howto/bypass-paths-and-start-check.md)); stopping only the affected external route instead of the whole host ([external-service-limits.md](reference/howto/external-service-limits.md)).
 - **Acquired immunity — turn each recorded failure into a mechanism, and re-test it.** The field-incident and mechanism-building records in each unit's "Why it works" section; the review rounds in [REVIEW.md](REVIEW.md); re-running the backtest after an incident or a change, judged on logs not used for calibration ([rollout-calibration-and-lifecycle.md](reference/howto/rollout-calibration-and-lifecycle.md)).
@@ -95,7 +145,7 @@ The repository description names four functions borrowed from immunology. Here t
 
 The sister skill describes the same four functions at the organization layer, with a yardstick for each, in `reference/howto/evolving-and-retiring-rules.md` of [drdaip-ai-leadership](https://github.com/m15079hn/drdaip-ai-leadership).
 
-リポジトリの説明文は、免疫学から借りた4つの働きを挙げている。ここでは、本パックの歯止めを「何のためのものか」で仕分ける整理の補助として使うだけである。比喩であって、仕組みが効くことの証拠ではない。各仕組みの裏付けと限界は、各単位の「なぜ効くか」と [BACKTEST.md](BACKTEST.md)・[FIELD_REPORT.md](FIELD_REPORT.md)・[REVIEW.md](REVIEW.md) にある。
+本パックは、歯止めを免疫学から借りた4つの働きで仕分けている。ここでは、本パックの歯止めを「何のためのものか」で仕分ける整理の補助として使うだけである。比喩であって、仕組みが効くことの証拠ではない。各仕組みの裏付けと限界は、各単位の「なぜ効くか」と [BACKTEST.md](BACKTEST.md)・[FIELD_REPORT.md](FIELD_REPORT.md)・[REVIEW.md](REVIEW.md) にある。
 
 - **検疫：新しい仕事が始まる前に確かめ、問題を起きた場所に留める。** 段階連動の同時実行ゲートと、事前に書いた核リスト、登録制の統治系、状態の欠損・鮮度切れでの fail-closed（[concurrency-gate-and-classes.md](reference/howto/concurrency-gate-and-classes.md)）。重い定期ジョブの冒頭に置く開始時チェック（[bypass-paths-and-start-check.md](reference/howto/bypass-paths-and-start-check.md)）。ホスト全体ではなく、上限に当たった外部の経路だけを止めること（[external-service-limits.md](reference/howto/external-service-limits.md)）。
 - **獲得免疫：記録した失敗を仕組みに変え、試し直す。** 各単位の「なぜ効くか」にある実地の失敗から仕組み化への記録。[REVIEW.md](REVIEW.md) の各回の点検。事故や変化の後のバックテストの再実施と、較正に使わなかったログでの合否判定（[rollout-calibration-and-lifecycle.md](reference/howto/rollout-calibration-and-lifecycle.md)）。
@@ -146,38 +196,11 @@ On Windows, `~` in the `Personal folder` column generally corresponds to `%USERP
 
 Windows では表の `Personal folder` 列の `~` は一般に `%USERPROFILE%` に対応する（正確なパスは各基盤の文書で確かめる）。本フォルダは、名前を `congestion-control` のままにして、利用するエージェント基盤がスキルを探す場所に置く。`.agents/skills/` を読む基盤が多いが、独自のフォルダを使うものもある。上の表は一般的な慣例をまとめたもので変わりうるため、利用する基盤の文書で確かめること。フォルダ名は `SKILL.md` の `name` 欄と同じ `congestion-control` のまま変えないこと（違うと読み込まない基盤がある）。サブエージェントやカスタムエージェントは、その定義でスキルを名指ししないと読み込まないことがある。
 
-## Quick start (Linux reference implementation, about five minutes) ／ クイックスタート（Linux 参照実装、5 分程度）
-
-**Throwaway smoke test (5 min):** state and logs write to a temporary directory and leave real state untouched. ／ **使い捨てスモークテスト（5 分）**：状態とログはすべて一時フォルダへ書き出し、実環境には触れない。
-Linux only (`/proc`), `git`, Python 3.11+, GNU `date` (skip the first two lines if you already cloned the repository). This quick start runs in a subshell that first clears inherited path overrides (GATE_SURGE_HOLD, GATE_STOP_SWITCH, GATE_LOG and the like) and WATCH_DRY_RUN, then points CONGESTION_STATE_DIR at a throwaway folder, so nothing touches your default state directory (`$XDG_STATE_HOME/congestion-control` or `~/.local/state/congestion-control`), real state, or the repository. Full rollout instructions and shadow-mode guidance are in [reference/impl-linux-python.md](reference/impl-linux-python.md) and [reference/howto/rollout-calibration-and-lifecycle.md](reference/howto/rollout-calibration-and-lifecycle.md).
-
-```sh
-git clone https://github.com/m15079hn/congestion-control.git
-cd congestion-control
-(
-  # Clear inherited path overrides (and dry-run) so this test cannot touch real state
-  unset BRIEF_DIR MARKER_DB_PATH GATE_SURGE_HOLD GATE_STOP_SWITCH GATE_SLOTS_DIR \
-    GATE_QUEUE_DIR GATE_GOVERNANCE_DIR GATE_HOLD_STATE GATE_EVENT_LOG GATE_LOG \
-    GATE_CORE_KEYS CONGESTION_GATE_SCRIPT CONGESTION_LIFT_NOTICE \
-    START_CHECK_BRIEF START_CHECK_GATE WATCH_DRY_RUN
-  export CONGESTION_STATE_DIR="$(mktemp -d)/state" HOOK_LOG_DIR="$(mktemp -d)"
-  mkdir -p "$CONGESTION_STATE_DIR"
-  python3 reference/congestion_watch.py && cat "$CONGESTION_STATE_DIR/congestion_brief.md"
-  python3 reference/concurrency_gate.py check --key smoke; echo "exit=$?"
-  sh reference/surge_hold.sh on "smoke test"
-  python3 reference/concurrency_gate.py check --key smoke --tier 3; echo "exit=$?"
-  sh reference/surge_hold.sh off
-  bash reference/start_check.sh --key smoke; echo "exit=$?"
-)
-```
-
-Expected exit codes (on an idle host): `exit=0` (allowed) → `exit=3` (denied by the stop flag) → `exit=0` (allowed after release; on a busy host at level 2 or higher, `exit=3` is also expected). ／ 期待される終了コード（アイドルのホストの場合）：`exit=0`（許可）→ `exit=3`（停止フラグにより拒否）→ `exit=0`（解除後に許可。負荷の高いホストで level 2 以上が出た場合は `exit=3` でも仕様どおり）。
-
 ## Companion skill: drdaip-ai-leadership ／ 姉妹スキル：drdaip-ai-leadership
 
-This skill covers the *mechanism* layer (early detection, concurrency gating, stop flags, priority-tiered resumption, and external limits). Its sister skill, **[drdaip-ai-leadership](https://github.com/m15079hn/drdaip-ai-leadership)**, covers the *organization* layer (roles, verification, self-contained delegation, stalls, meetings, and ledgers). [`SKILL.md`](SKILL.md) embeds an auto-synced index of all 14 sister units with direct URLs so an agent can jump straight to the right unit. Both stand alone and can be used piecemeal or together.
+This skill covers the *mechanism* layer (early detection, concurrency gating, stop flags, priority-tiered resumption, and external limits). Its sister skill, **[drdaip-ai-leadership](https://github.com/m15079hn/drdaip-ai-leadership)**, covers the *organization* layer (roles, verification, self-contained delegation, stalls, meetings, and ledgers). [`SKILL.md`](SKILL.md) links to the sister skill's own index, from which each of its units opens directly. Both stand alone and can be used piecemeal or together.
 
-本スキルは「機構」の層を扱い、姉妹スキル **[drdaip-ai-leadership](https://github.com/m15079hn/drdaip-ai-leadership)** は「組織」の層（役割・検証・委嘱・停滞・会議・台帳）を扱う。[`SKILL.md`](SKILL.md) には姉妹側全 14 単位の自動同期索引（直接 URL つき）を同梱してある。両者は単独でも、部分利用での併用でも使える。
+本スキルは「機構」の層を扱い、姉妹スキル **[drdaip-ai-leadership](https://github.com/m15079hn/drdaip-ai-leadership)** は「組織」の層（役割・検証・委嘱・停滞・会議・台帳）を扱う。[`SKILL.md`](SKILL.md) には姉妹スキルの正本の索引へのリンクを置いてあり、そこから各単位を直接開ける。両者は単独でも、部分利用での併用でも使える。
 
 ## Reporting issues and feedback ／ 不具合の報告と連絡先
 
