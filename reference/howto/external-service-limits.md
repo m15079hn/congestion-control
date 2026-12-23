@@ -1,4 +1,4 @@
-# 外部サービスの上限（HTTP 429・共有クォータ）への対処
+# Several agents share one API quota and keep hitting HTTP 429 ／ 外部サービスの上限（HTTP 429・共有クォータ）への対処
 
 > **In English (3-line summary)**
 > - **Problem:** External limits (HTTP 429, quotas, daily deploy caps) do not show up in host signals, stopping the whole host for one route stops unrelated work, and many agents together drain a shared quota.
