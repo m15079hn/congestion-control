@@ -188,7 +188,7 @@ Linux 専用（見張りが `/proc` を読む）で、Python 3.11 以上と GNU 
 )
 ```
 
-アイドルのホストでの期待値：ブリーフは level 0 で「温まり中」と出る（見張りの段階が意味を持つまで、最長の集計窓〔参照実装では約1時間〕分のログが要る）。最初の `check` は終了コード 0 になる。停止フラグを置いた状態では、第3区分の `check` が終了コード 3 になり、理由が JSON に出る。`start_check.sh` は終了コード 0 になる。負荷の高いホストでは、level 1 以上が出ても誤りではない。この手順で確かめられるのは部品のつながりだけであり、実際の導入は影運用（[`howto/rollout-calibration-and-lifecycle.md`](howto/rollout-calibration-and-lifecycle.md)）から始める。
+アイドルのホストでの期待値：ブリーフは level 0 で「温まり中」と出る（見張りの段階が意味を持つまで、最長の集計窓〔参照実装では約1時間〕分のログが要る）。最初の `check` は終了コード 0 になる。停止フラグを置いた状態では、第3区分の `check` が終了コード 3 になり、理由が JSON に出る。`start_check.sh` は何も表示せず、終了コード 0 になる（見送る時だけ `start_check: skip` で始まる1行を出す）。負荷の高いホストでは、level 1 以上が出ても誤りではない。この手順で確かめられるのは部品のつながりだけであり、実際の導入は影運用（[`howto/rollout-calibration-and-lifecycle.md`](howto/rollout-calibration-and-lifecycle.md)）から始める。
 
 ---
 
