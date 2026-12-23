@@ -7,6 +7,9 @@
 
 > **独立した how_to 単位（`congestion-control`：復旧と再開の条件・再開の優先順位・よくある問い）** — 仕組み全体を入れず、この単位だけでも参照・適用できる。運用原則・優先順位区分・三段制御は OS・実行環境を問わず待ち列を持つあらゆる並行エージェント運用に適用できる（下の「復旧と再開の条件」の箇条は Linux＋Python 参照実装での具体例であり、他 OS や別環境では `load5`・`MemAvailable` 等を同等の負荷・メモリ指標と判定手段へ読み替える）。
 
+> **Reading guide:** To try this unit today, the English summary above and the section 「最小形（今日これだけやる）」 below are enough. 「解決（どうするか）」 and 「なぜ効くか（実地の裏付け）」 are for when you apply a specific part.
+> **読み方**：今日試すだけなら、読むのは「最小形（今日これだけやる）」の終わりまでで足りる。「解決（どうするか）」と「なぜ効くか（実地の裏付け）」は、個々の部分を実際に適用する時に開く。
+
 ---
 
 ## 直面する課題
