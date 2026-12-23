@@ -1,4 +1,4 @@
-# 増強指示の上限維持とローカル停止フラグ（手動ホールド・自動解除）
+# You told the agents to stop, but new jobs keep starting ／ 増強指示の上限維持とローカル停止フラグ（手動ホールド・自動解除）
 
 > **In English (3-line summary)**
 > - **Problem:** "Use up the quota" instructions turn into raised caps and saturate the host within minutes, stop requests sent by chat may not arrive during congestion, a flag waiting for manual removal keeps work stopped after recovery, or an agent acts outside its granted scope.
