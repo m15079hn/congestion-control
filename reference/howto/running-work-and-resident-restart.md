@@ -1,4 +1,4 @@
-# 既に走っている処理の抑制と常駐プロセス自動再起動の検証手順
+# Jobs already running keep the host saturated, or an auto-restarted process silently loses state ／ 既に走っている処理の抑制と常駐プロセス自動再起動の検証手順
 
 > **In English (3-line summary)**
 > - **Problem:** Gates and start checks only stop new work, so jobs already running keep the load high, and auto-restarting a shared resident process can report exit code 0 and an active service while sessions are silently lost.
