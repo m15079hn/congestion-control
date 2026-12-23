@@ -9,6 +9,9 @@
 >
 > ※外部の上限の検知と経路ごとの抑止は、本パックの参照実装（Linux＋Python スクリプト群）の範囲外であり、導入側の処理やスケジューラで制御する。本単位はその設計・運用の作法である。
 
+> **Reading guide:** To try this unit today, the English summary above and the section 「最小形（今日これだけやる）」 below are enough. 「解決（どうするか）」 and 「なぜ効くか（実地の裏付け）」 are for when you apply a specific part.
+> **読み方**：今日試すだけなら、読むのは「最小形（今日これだけやる）」の終わりまでで足りる。「解決（どうするか）」と「なぜ効くか（実地の裏付け）」は、個々の部分を実際に適用する時に開く。
+
 ---
 
 ## 直面する課題
