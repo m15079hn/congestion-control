@@ -7,6 +7,9 @@
 
 > **独立した how_to 単位（`congestion-control`：信号と段階判定・閾値の較正）** — 仕組み全体を入れず、この単位だけでも参照・適用できる。OS・実行環境を問わず設計原理として使える（信号表中の `load5` や OOM kill 等の具体名は Linux 参照実装の例であり、他 OS では同等の CPU 負荷指標・メモリ不足終了イベントへ読み替える。Linux＋Python による具体実装は [`reference/impl-linux-python.md`](../impl-linux-python.md) に分離している）。
 
+> **Reading guide:** To try this unit today, the English summary above and the section 「最小形（今日これだけやる）」 below are enough. 「解決（どうするか）」 and 「なぜ効くか（実地の裏付け）」 are for when you apply a specific part.
+> **読み方**：今日試すだけなら、読むのは「最小形（今日これだけやる）」の終わりまでで足りる。「解決（どうするか）」と「なぜ効くか（実地の裏付け）」は、個々の部分を実際に適用する時に開く。
+
 ---
 
 ## 直面する課題
