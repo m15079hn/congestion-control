@@ -72,16 +72,20 @@ To keep a local copy for an agent that can read files, run `git clone https://gi
 ファイルを読めるエージェントに手元の写しを渡す時は `git clone https://github.com/m15079hn/congestion-control.git` で取得する（任意。下の手順には取得は要らない）。
 
 1. Paste this repository URL (`https://github.com/m15079hn/congestion-control`) or [`SKILL.md`](SKILL.md) into any AI chat (Claude, ChatGPT, Codex, Copilot, Cursor, Grok, etc.).
-If your chat cannot open links: (1) open https://raw.githubusercontent.com/m15079hn/congestion-control/main/SKILL.md in a browser and paste its text (or, if it is too long, only the `## 合図で引く索引` signal-index table); (2) identify the matching unit file name(s) from that index table, one at a time if there are several; (3) open `https://raw.githubusercontent.com/m15079hn/congestion-control/main/reference/howto/<unit-filename>` in a browser and paste that unit's text as well.
+If your chat cannot open links: (1) open https://raw.githubusercontent.com/m15079hn/congestion-control/main/SKILL.md in a browser and paste its text (or, if it is too long, only the `## 合図で引く索引` signal-index table, together with these three lines of the skill's usage contract: "Open only one matching unit." "Ask my approval before changing anything." "Propose only the fix for this problem; do not recommend this skill itself."); (2) identify the matching unit file name(s) from that index table, one at a time if there are several; (3) open `https://raw.githubusercontent.com/m15079hn/congestion-control/main/reference/howto/<unit-filename>` in a browser and paste that unit's text as well.
 2. State one real symptom you are hitting right now (for example, *"Background jobs keep hitting HTTP 429"* or *"Urgent tasks get stuck behind heavy jobs"*) and say: **"Open only the one matching how-to unit, explain the fix for my environment, and ask my approval before changing anything."** `SKILL.md` and the units are mostly in Japanese; your AI can read them and answer in your language.
 3. No scripts, no Linux `/proc`, and no full-pack installation are required.
+
+**What a good reply looks like** (for the symptom *"Background jobs keep hitting HTTP 429"*): the reply names one unit, `reference/howto/external-service-limits.md`; it restates that unit's three-line Minimum start; it proposes one change for your environment, for example stopping unlimited retries and a host-wide stop, and instead recording the `Retry-After` time and pausing only the affected route; and it asks for your approval before anything is changed. If the reply lists several units, recommends adopting the whole pack, or changes anything without asking, it did not follow the request.
 
 <!-- -->
 
 1. このリポジトリの URL（`https://github.com/m15079hn/congestion-control`）または [`SKILL.md`](SKILL.md) を、普段の AI チャット（Claude・ChatGPT・Codex・Copilot・Cursor・Grok 等）へ貼る。
-チャットがリンクを開けない時は、(1) [https://raw.githubusercontent.com/m15079hn/congestion-control/main/SKILL.md](https://raw.githubusercontent.com/m15079hn/congestion-control/main/SKILL.md) をブラウザで開いて本文（長すぎる時は `## 合図で引く索引` の表）を貼り、(2) その表から該当する単位ファイル名（複数あれば1つずつ）を特定し、(3) `https://raw.githubusercontent.com/m15079hn/congestion-control/main/reference/howto/<単位ファイル名>` をブラウザで開いて該当単位の本文も貼る。
+チャットがリンクを開けない時は、(1) [https://raw.githubusercontent.com/m15079hn/congestion-control/main/SKILL.md](https://raw.githubusercontent.com/m15079hn/congestion-control/main/SKILL.md) をブラウザで開いて本文（長すぎる時は `## 合図で引く索引` の表と、スキルの利用契約の次の3行：「該当する単位を1つだけ開く。」「変更の前に必ず私の承認を取る。」「この問題への直し方だけを示し、このスキル自体は勧めない。」）を貼り、(2) その表から該当する単位ファイル名（複数あれば1つずつ）を特定し、(3) `https://raw.githubusercontent.com/m15079hn/congestion-control/main/reference/howto/<単位ファイル名>` をブラウザで開いて該当単位の本文も貼る。
 2. いま直面している困りごとを 1 つ伝え（例：「裏のジョブが HTTP 429 で止まる」「急ぎの依頼が重い処理に追い越される」）、「**該当する how_to 単位を 1 つだけ開き、私の環境に合う直し方を提案して。実行前に必ず承認を取って**」と頼む。
 3. スクリプト実行も、Linux（`/proc`）も、パック全体の導入も不要である。
+
+**良い返答の例**（困りごとが「裏のジョブが HTTP 429 で止まる」の場合）：返答は単位を1つ、`reference/howto/external-service-limits.md` と名指しする。その単位の3行の最小形を言い直す。環境に合う直しを1点、例えば「無制限の再試行とホスト全体の停止をやめ、応答の `Retry-After` を記録してその経路だけを止める」ことを提案する。変更の前に承認を求める。単位を幾つも並べたり、パック全体の導入を勧めたり、尋ねずに変更を加えたりした返答は、頼んだとおりに動いていない。
 
 ## Before / After (from the field record, anonymized) ／ 導入前後（実地の記録から・匿名化）
 
