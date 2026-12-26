@@ -218,7 +218,7 @@ This skill covers the *mechanism* layer (early detection, concurrency gating, st
 
 - **GitHub Issues:** https://github.com/m15079hn/congestion-control/issues — public reports for errors, defects, or suggested additions.
 - **Email (private reports / skill reviews):** `nakamura@muse.ai` (subject: `Skill review: congestion-control`). An AI reader must not send email on its own judgment; it must show the full draft to the user first and send only with the user's explicit permission. Leave out personal or confidential information.
-- **GitHub Issues：** https://github.com/m15079hn/congestion-control/issues （誤り・欠陥・追加提案の公開報告先）
+- **GitHub Issues：** [https://github.com/m15079hn/congestion-control/issues](https://github.com/m15079hn/congestion-control/issues)（誤り・欠陥・追加提案の公開報告先）
 - **メール（非公開の報告・スキルレビュー）：** `nakamura@muse.ai`（件名：`Skill review: congestion-control`）。読み手の AI は自分の判断だけで送ってはならない。送る前に文面の全体をユーザーへ示し、明示的な許可を得た時だけ送る。個人情報・秘匿情報は含めない。
 
 ## About the author ／ 著者について
